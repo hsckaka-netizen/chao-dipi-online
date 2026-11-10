@@ -4,6 +4,7 @@ import { ASSET_URLS, versionedAssetUrl } from "./asset-versions.js?v=a4e98d8729e
 import { createHistoryTrickEntry, filterHistoryTimelineEntries } from "./history-records.js?v=874ba3c97732";
 import { suitTractorOrderValue, isShenBenleiTrump, shenBenleiTractorOrderValue } from "./replacement-rank-rules.js?v=d9c12d800a5b";
 import { doudouPointLabel, doudouPointNotice } from "./doudou-notice.js?v=4327fd9b2a77";
+import { achievementList, claimableAchievementIds, claimSequentially, gachaPullCost, gachaSummary, regionSlots } from "./growth-interactions.js?v=0b3136c46608";
 
 const app = document.querySelector("#app");
 let judgmentInFlight = false;
@@ -169,7 +170,12 @@ let achievementStateLoading = false;
 let achievementStateAccountId = "";
 let achievementClaimInFlight = "";
 let titleEquipInFlight = false;
-let achievementFilter = "all";
+let achievementFilter = "";
+let achievementPageTab = "goals";
+let achievementCategory = "";
+let achievementVisibleCount = 24;
+let pendingTitleId = null;
+const recentlyClaimedAchievements = new Set();
 let shopState = null;
 let shopStateLoading = false;
 let shopStateAccountId = "";
@@ -187,6 +193,17 @@ let warEffortActionInFlight = "";
 let warEffortPendingExchange = null;
 let heroCardPreviewUnitId = "";
 let heroGachaResults = [];
+let heroGachaResultKind = "draw";
+let heroHomeTab = "production";
+let heroGachaTab = "draw";
+let heroCatalogFilter = "owned";
+let gachaResultFilter = "all";
+let gachaVisibleCount = 20;
+let growthDialog = null;
+let shellViewKey = "";
+const homeScrollPositions = new Map();
+const uiDetailsState = new Map();
+const uiTaskSelections = new Map();
 let battleHeroPreviewPlayerId = "";
 let itemUseInFlight = "";
 let adminData = null;
@@ -803,6 +820,12 @@ function resetAchievementState() {
   achievementStateAccountId = "";
   achievementClaimInFlight = "";
   titleEquipInFlight = false;
+  achievementFilter = "";
+  achievementCategory = "";
+  achievementPageTab = "goals";
+  achievementVisibleCount = 24;
+  pendingTitleId = null;
+  recentlyClaimedAchievements.clear();
 }
 
 function resetShopState() {
@@ -819,6 +842,14 @@ function resetHeroHomeState() {
   heroHomeAccountId = "";
   heroActionInFlight = "";
   heroGachaResults = [];
+  heroGachaResultKind = "draw";
+  growthDialog = null;
+  heroHomeTab = "production";
+  heroGachaTab = "draw";
+  heroCatalogFilter = "owned";
+  homeScrollPositions.clear();
+  uiDetailsState.clear();
+  uiTaskSelections.clear();
   pendingHeroPointExchanges.clear();
 }
 
@@ -1938,6 +1969,7 @@ async function claimAchievementReward(achievementId) {
       body: JSON.stringify({ achievementId, requestId: requestId() })
     });
     achievementState = data.state;
+    recentlyClaimedAchievements.add(achievementId);
     if (diamondWallet) diamondWallet.balance = data.balanceAfter;
     const rewards = [];
     if (data.rewardDiamonds) rewards.push(`${data.rewardDiamonds} 钻石`);
@@ -1948,6 +1980,36 @@ async function claimAchievementReward(achievementId) {
   } finally {
     achievementClaimInFlight = "";
     render();
+  }
+}
+
+async function claimVisibleAchievementRewards() {
+  if (achievementClaimInFlight || authState.account?.role !== "player") return;
+  const accountId = authState.account.id;
+  const ids = claimableAchievementIds(achievementState?.achievements || [], achievementCategory);
+  if (!ids.length) return;
+  achievementClaimInFlight = "batch";
+  render();
+  try {
+    const result = await claimSequentially(ids, async (achievementId) => {
+      if (authState.account?.id !== accountId) throw new Error("账号已切换，已停止领取");
+      const data = await api("/api/achievements/claim", {
+        method: "POST", body: JSON.stringify({ achievementId, requestId: requestId() })
+      });
+      if (authState.account?.id !== accountId) throw new Error("账号已切换，已停止领取");
+      achievementState = data.state;
+      recentlyClaimedAchievements.add(achievementId);
+      if (diamondWallet) diamondWallet.balance = data.balanceAfter;
+    });
+    if (authState.account?.id !== accountId) return;
+    setMessage(result.failed.length
+      ? `已领取 ${result.successful.length} 项，${result.failed.length} 项未成功，可重试：${result.failed[0].message}`
+      : `已领取 ${result.successful.length} 项成就奖励`, Boolean(result.failed.length));
+  } finally {
+    if (authState.account?.id === accountId) {
+      achievementClaimInFlight = "";
+      render();
+    }
   }
 }
 
@@ -1962,6 +2024,7 @@ async function equipOwnedTitle(titleId) {
     });
     achievementState = data.state;
     authState.account = data.account;
+    pendingTitleId = null;
     setMessage(titleId ? "称号已装备。" : "已取消装备称号。", false);
   } catch (error) {
     setMessage(error.message, true);
@@ -3518,66 +3581,38 @@ function selectionLimitMessage() {
   return limit === null ? "" : `本轮需跟 ${limit} 张，不能继续选牌`;
 }
 
+function renderHandMoreDialog() {
+  return `<div class="modal-backdrop"><section class="modal-card hand-more-dialog" role="dialog" aria-modal="true" aria-label="牌局更多操作"><div class="section-head"><h2>更多操作</h2><button type="button" class="secondary" data-action="close-dialog">返回牌桌</button></div><p class="meta">查看和关闭面板不会清空已选手牌。</p><div class="hand-more-actions">${renderAutoPlayControl()}${renderTauntControl()}${renderGameItemControl()}<button type="button" class="secondary" data-action="open-history">出牌记录</button></div></section></div>`;
+}
+
 function renderHandControls(action) {
-  if (action) {
-    if (action.throwMode) {
-      const reason = selectedCardIds.size
-        ? (!action.enabled ? action.reason : "")
-        : (!action.throwEnabled ? action.throwReason : "");
-      return `
-        <div class="row hand-controls throw-controls my-turn-controls">
-          <span class="tag">${escapeHtml(selectedCountLabel())}</span>
-          <button type="button" data-action="add-throw-component" ${action.enabled ? "" : "disabled"}>加入牌型</button>
-          <button type="button" data-action="confirm-throw" ${action.throwEnabled ? "" : "disabled"}>确认甩牌</button>
-          <button type="button" class="secondary" data-action="cancel-throw">取消</button>
-          ${renderKaxiangControl()}
-        ${renderAutoPlayControl()}
-          ${renderJiangwenTransferControl()}
-          ${renderTauntControl()}
-          ${renderGameItemControl()}
-          <span class="action-reason">${escapeHtml(reason)}</span>
-        </div>
-      `;
-    }
-    const throwButton = action.action === "play-selected" && action.canEnterThrow
-      ? `<button type="button" class="secondary throw-entry" data-action="enter-throw">甩牌</button>`
-      : "";
-    const reason = !action.enabled && action.reason ? action.reason : "";
-    return `
-      <div class="row hand-controls ${action.action === "play-selected" ? "my-turn-controls" : ""}">
-        <span class="tag">${escapeHtml(selectedCountLabel())}</span>
-        <button type="button" data-action="${action.action}" ${action.enabled ? "" : "disabled"}>${escapeHtml(action.label)}</button>
-        ${throwButton}
-        ${renderKaxiangControl()}
-        ${renderAutoPlayControl()}
-        ${renderJiangwenTransferControl()}
-        ${renderTauntControl()}
-        ${renderGameItemControl()}
-        <span class="action-reason">${escapeHtml(reason)}</span>
-      </div>
-    `;
-  }
-  if (state?.stage !== "playing") {
+  if (isSpectating()) return `<div class="hand-waiting-controls"><span class="meta">观战中 · 仅查看手牌</span></div>`;
+  if (!action && state?.stage !== "playing") {
     return (state?.gameItems?.canUse || state?.boardHeroSkills?.shenKaxiang?.canActivate) ? `<div class="hand-waiting-controls">${renderKaxiangControl()}${renderGameItemControl()}</div>` : "";
   }
-
-  const turnName = state.currentTrick?.currentTurnPlayerName || "";
-  const played = viewerPlayedCurrent();
-  const text = played
-    ? `你本轮已出，等待${turnName ? ` ${turnName} ` : "其他玩家"}出牌`
-    : turnName
-      ? `等待 ${turnName} 出牌`
-      : "等待下一轮";
-  return `
-    <div class="hand-waiting-controls">
-      <span class="tag">${escapeHtml(selectedCountLabel())}</span>
-      <div class="turn-waiting">${escapeHtml(text)}</div>
-      ${renderKaxiangControl()}
-      ${renderAutoPlayControl()}
-      ${renderTauntControl()}
-      ${renderGameItemControl()}
-    </div>
-  `;
+  const clear = `<button type="button" class="secondary" data-action="clear-selection" ${!selectedCardIds.size ? "disabled" : ""}>清空</button>`;
+  const more = `<button type="button" class="secondary" data-action="open-hand-more" aria-haspopup="dialog">更多</button>`;
+  const skills = `${renderKaxiangControl()}${renderJiangwenTransferControl()}${viewerAutoPlayEnabled() ? renderAutoPlayControl() : ""}${renderGameItemControl()}`;
+  let buttons = "", reason = "", waiting = "";
+  if (action?.throwMode) {
+    buttons = `${clear}<button type="button" data-action="add-throw-component" ${action.enabled ? "" : "disabled"}>加入牌型</button><button type="button" data-action="confirm-throw" ${action.throwEnabled ? "" : "disabled"}>确认甩牌</button><button type="button" class="secondary" data-action="cancel-throw">取消甩牌</button>`;
+    reason = selectedCardIds.size ? (!action.enabled ? action.reason : "") : (!action.throwEnabled ? action.throwReason : "");
+  } else if (action) {
+    const label = action.action === "play-selected" ? `出牌${selectedCardIds.size ? ` · ${selectedCardIds.size}张` : ""}` : action.label;
+    buttons = `${clear}<button type="button" data-action="${action.action}" ${action.enabled ? "" : "disabled"}>${escapeHtml(label)}</button>${more}`;
+    reason = !action.enabled ? action.reason || "" : "";
+  } else {
+    const name = state.currentTrick?.currentTurnPlayerName || "其他玩家";
+    waiting = viewerPlayedCurrent() ? `本轮已出，等待${name}` : `等待${name}出牌`;
+    buttons = `${clear}<button type="button" data-action="play-selected" disabled>等待出牌</button>${more}`;
+  }
+  const throwEntry = action?.action === "play-selected" && action.canEnterThrow ? `<button type="button" class="secondary throw-entry" data-action="enter-throw">甩牌</button>` : "";
+  return `<div class="hand-controls hand-action-bar ${action?.throwMode ? "throw-controls" : ""} ${action?.action === "play-selected" || action?.throwMode ? "my-turn-controls" : ""}">
+    <div class="hand-action-meta"><span class="tag">${escapeHtml(selectedCountLabel())}</span>${waiting ? `<span class="turn-waiting">${escapeHtml(waiting)}</span>` : ""}</div>
+    <div class="hand-primary-actions">${buttons}</div>
+    ${throwEntry || skills ? `<div class="hand-skill-actions">${throwEntry}${skills}</div>` : ""}
+    <span class="action-reason" role="status">${escapeHtml(reason)}</span>
+  </div>`;
 }
 
 function renderThrowDraft() {
@@ -3745,6 +3780,46 @@ function restorePersistentHeroImages(images, root = app) {
   });
 }
 
+function renderPrimaryNavigation() {
+  if (session || authState.account?.role !== "player") return "";
+  const selected = homeView === "hero-home" ? "home"
+    : ["hero-catalog", "hero-gacha"].includes(homeView) ? "heroes"
+      : homeView === "achievements" ? "achievements"
+        : ["rooms", "war-effort"].includes(homeView) ? "rooms" : "mine";
+  return `<nav class="primary-navigation" aria-label="主要功能">${[
+    ["rooms", "对局", "show-rooms"], ["home", "家园", "show-hero-home"],
+    ["heroes", "英雄", "show-hero-catalog"], ["achievements", "成就", "show-achievements"],
+    ["mine", "我的", "show-personal-hub"]
+  ].map(([id, label, action]) => `<button type="button" class="${id === selected ? "active" : "secondary"}" data-action="${action}" ${id === selected ? 'aria-current="page"' : ""}>${label}</button>`).join("")}</nav>`;
+}
+
+function renderEnergyPanel() {
+  const energy = energyState;
+  return `<section class="panel energy-panel">
+    <div class="section-head"><h2>PVE 体力</h2><strong>⚡ ${!energy || energy.unavailable ? "—" : `${escapeHtml(energy.energy)} / ${escapeHtml(energy.maximum)}`}</strong></div>
+    <p>每次开局消耗 ${escapeHtml(energy?.pveStartCost || 6)} 点。体力不足仍可参战，但本局不发钻石、不计每日任务和 PVE 成就；重开不返还体力。</p>
+    <div class="energy-actions"><span>${energy ? escapeHtml(energyRecoveryText(energy)) : "正在读取…"}</span>
+    <button type="button" data-action="purchase-energy" ${!energy || energy.unavailable || !energy.canPurchase || energyPurchaseInFlight ? "disabled" : ""}>${energyPurchaseInFlight ? "购买中…" : `${escapeHtml(energy?.purchaseDiamondCost || 200)}💎 购买 ${escapeHtml(energy?.purchaseAmount || 6)} 点`}</button></div>
+    ${energy && !energy.unavailable && !energy.canPurchase ? `<p class="meta">当前体力接近上限，无需购买。</p>` : ""}
+  </section>`;
+}
+
+function renderPersonalHub() {
+  return renderShell(`<section class="home-toolbar"><div><span class="eyebrow">PROFILE</span><h2>我的</h2></div></section>
+    <section class="personal-entry-grid">${[
+      ["数据与战绩", "查看排行和历史牌局", "show-statistics"],
+      ["背包", "道具、皮肤与当前装备", "show-inventory"],
+      ["钻石商城", "浏览和购买外观道具", "show-shop"],
+      ["个人资料", "头像与账号设置", "show-account"],
+      ["全服任务", "贡献进度和活动奖励", "show-war-effort"]
+    ].map(([name, description, action]) => `<button type="button" class="panel personal-entry secondary" data-action="${action}"><strong>${name}</strong><span>${description}</span><b aria-hidden="true">›</b></button>`).join("")}</section>
+    ${renderEnergyPanel()}<button type="button" class="secondary" data-action="logout-account">退出登录</button>`);
+}
+
+function homePageKey() {
+  return `${homeView}:${homeView === "hero-home" ? heroHomeTab : homeView === "achievements" ? achievementPageTab : homeView === "hero-gacha" ? heroGachaTab : ""}`;
+}
+
 function renderShell(content) {
   const account = authState.account;
   const gameView = Boolean(state && state.stage !== "lobby");
@@ -3752,6 +3827,15 @@ function renderShell(content) {
   ensureEnergyState();
   const accountLabel = account?.profile?.name || account?.username || "";
   const canLeaveCurrentRoom = Boolean(session && !session.spectator && state?.status === "lobby");
+  const homeNavigation = !session && account?.role === "player";
+  const nextViewKey = homeNavigation ? homePageKey() : "";
+  if (shellViewKey) homeScrollPositions.set(shellViewKey, window.scrollY);
+  app.querySelectorAll("details[data-ui-details]").forEach((element) => {
+    uiDetailsState.set(`${shellViewKey}:${element.dataset.uiDetails}`, element.open);
+  });
+  app.querySelectorAll("input[data-task-hero]").forEach((input) => {
+    uiTaskSelections.set(`${input.closest("[data-hero-task-id]")?.dataset.heroTaskId}:${input.value}`, input.checked);
+  });
   const preservedScroll = new Map(
     [...app.querySelectorAll("[data-preserve-scroll]")].map((element) => [
       element.dataset.preserveScroll,
@@ -3761,7 +3845,7 @@ function renderShell(content) {
   const persistentHeroImages = capturePersistentHeroImages();
   const nextShell = document.createElement("template");
   nextShell.innerHTML = `
-    <div class="page ${gameView ? "game-page" : ""}">
+    <div class="page ${gameView ? "game-page" : ""} ${homeNavigation ? "growth-page" : ""}">
       <header class="topbar ${gameView ? "game-topbar" : ""}">
         <div class="brand">
           <h1>炒地皮在线房间</h1>
@@ -3783,13 +3867,25 @@ function renderShell(content) {
           ${session ? `<button class="secondary compact-button" data-action="${session.spectator ? "leave-spectating" : canLeaveCurrentRoom ? "room-leave" : "leave"}" ${!session.spectator && !canLeaveCurrentRoom ? `title="席位会保留，可使用同一账号重新进入"` : ""}>${session.spectator ? "退出观战" : canLeaveCurrentRoom ? "退出房间" : "暂离牌桌"}</button>` : ""}
         </div>
       </header>
+      ${renderPrimaryNavigation()}
       ${message ? `<div class="status toast ${messageBad ? "bad" : ""}" role="status">${escapeHtml(message)}</div>` : ""}
       ${state?.judgment && (activeDialog !== "result" || viewerEnteredNextRound()) ? renderJudgmentPanel() : ""}
       ${content}
+      ${homeNavigation && !heroCardPreviewUnitId ? renderGrowthDialog() : ""}
+      ${homeNavigation ? renderHeroCardPreview(heroUnitById(heroCardPreviewUnitId)) : ""}
     </div>
   `;
   restorePersistentHeroImages(persistentHeroImages, nextShell.content);
   app.replaceChildren(nextShell.content);
+  shellViewKey = nextViewKey;
+  app.querySelectorAll("details[data-ui-details]").forEach((element) => {
+    const key = `${nextViewKey}:${element.dataset.uiDetails}`;
+    if (uiDetailsState.has(key)) element.open = uiDetailsState.get(key);
+  });
+  app.querySelectorAll("input[data-task-hero]").forEach((input) => {
+    const key = `${input.closest("[data-hero-task-id]")?.dataset.heroTaskId}:${input.value}`;
+    if (uiTaskSelections.has(key) && !input.disabled) input.checked = uiTaskSelections.get(key);
+  });
   app.querySelectorAll("[data-preserve-scroll]").forEach((element) => {
     const position = preservedScroll.get(element.dataset.preserveScroll);
     if (!position) return;
@@ -3797,6 +3893,12 @@ function renderShell(content) {
     element.scrollLeft = position.left;
   });
   updateHeroFreePullCountdown();
+  if (nextViewKey) {
+    const scrollY = homeScrollPositions.get(nextViewKey) || 0;
+    window.requestAnimationFrame(() => {
+      if (shellViewKey === nextViewKey) window.scrollTo({ top: scrollY, behavior: "instant" });
+    });
+  }
 }
 
 function renderHome() {
@@ -3805,6 +3907,7 @@ function renderHome() {
   ensurePlayerStatistics();
   if (homeView === "login") return renderLogin();
   if (homeView === "account") return renderAccountSettings();
+  if (homeView === "personal-hub") return renderPersonalHub();
   if (homeView === "admin" || homeView === "players") return renderProfileManager();
   if (homeView === "shop") return renderShopPage();
   if (homeView === "inventory") return renderInventoryPage();
@@ -3818,10 +3921,6 @@ function renderHome() {
       <div class="segmented home-tabs" role="tablist" aria-label="首页模块">
         <button type="button" class="${homeView === "rooms" ? "active" : "secondary"}" data-action="show-rooms">房间</button>
         <button type="button" class="${homeView === "stats" ? "active" : "secondary"}" data-action="show-statistics">数据</button>
-        ${authState.account?.role === "player" ? `<button type="button" class="secondary" data-action="show-hero-home">英雄家园</button>` : ""}
-        ${authState.account?.role === "player" ? `<button type="button" class="secondary" data-action="show-shop">钻石商城</button>` : ""}
-        ${authState.account?.role === "player" ? `<button type="button" class="secondary" data-action="show-inventory">背包</button>` : ""}
-        ${authState.account?.role === "player" ? `<button type="button" class="secondary" data-action="show-achievements">成就</button>` : ""}
         ${authState.account?.role === "player" ? `<button type="button" class="accent" data-action="show-war-effort">全服任务</button>` : ""}
       </div>
       ${homeView === "rooms" ? `
@@ -3861,7 +3960,7 @@ function renderAchievementCard(achievement) {
   return `
     <article class="achievement-card ${status}">
       <div class="achievement-card-head">
-        <div><span>${escapeHtml(achievement.description)}</span><h3>${escapeHtml(achievement.name)}</h3></div>
+        <div><span>${escapeHtml(achievement.categoryLabel || "")}</span><h3>${escapeHtml(achievement.name)}</h3><p class="meta">${escapeHtml(achievement.description)}</p></div>
         <b>${escapeHtml(progress)} / ${escapeHtml(achievement.target)}</b>
       </div>
       <div class="achievement-progress" aria-label="完成进度 ${progressPercent}%"><i style="width:${progressPercent}%"></i></div>
@@ -3878,90 +3977,50 @@ function renderAchievementCard(achievement) {
 }
 
 function filteredAndSortedAchievements(achievements = []) {
-  const filtered = achievements.filter((achievement) => {
-    if (achievementFilter === "unfinished") return !achievement.completed;
-    if (achievementFilter === "claimable") return achievement.completed && !achievement.claimed;
-    if (achievementFilter === "completed") return achievement.claimed;
-    return true;
-  });
-  const statusRank = (achievement) => achievement.completed && !achievement.claimed ? 0 : !achievement.completed ? 1 : 2;
-  const progressRate = (achievement) => achievement.target ? (Number(achievement.progress) || 0) / achievement.target : 0;
-  return [...filtered].sort((left, right) =>
-    statusRank(left) - statusRank(right)
-    || progressRate(right) - progressRate(left)
-    || left.target - right.target
-  );
+  return achievementList(achievements, { filter: achievementFilter || "all", category: achievementCategory, retained: recentlyClaimedAchievements });
+}
+
+function renderAchievementTitles() {
+  const titles = achievementState.ownedTitles || [];
+  const selected = pendingTitleId === null ? (achievementState.equippedTitleId || "") : pendingTitleId;
+  const title = titles.find((item) => item.id === selected);
+  return `<section class="panel title-equipment-panel">
+    <div class="section-head"><div><h2>称号预览</h2><p>选择后预览，点击装备才会更新。</p></div><span class="tag">已拥有 ${titles.length}</span></div>
+    <div class="title-preview">${renderEquippedTitle(title)}<strong>${escapeHtml(authState.account?.profile?.name || authState.account?.username || "我")}</strong>${!title ? `<span class="meta">不装备称号</span>` : ""}</div>
+    <div class="title-choice-list">${[{ id: "", name: "不装备" }, ...titles].map((item) => `<button type="button" class="title-choice ${selected === item.id ? "active" : "secondary"}" data-action="preview-title" data-title-id="${escapeHtml(item.id)}" aria-pressed="${selected === item.id}">${item.id ? renderEquippedTitle(item) : item.name}</button>`).join("")}</div>
+    <button type="button" data-action="equip-title" data-title-id="${escapeHtml(selected)}" ${titleEquipInFlight || selected === (achievementState.equippedTitleId || "") ? "disabled" : ""}>${titleEquipInFlight ? "装备中…" : "确认装备"}</button>
+    ${!titles.length ? `<p class="meta">获得成就或活动称号后，可在这里装备。</p>` : ""}
+  </section>`;
 }
 
 function renderAchievementPage() {
   ensureAchievementState();
-  ensureEnergyState();
-  const account = authState.account;
-  if (!account || account.role !== "player") {
-    homeView = "rooms";
-    return renderHome();
-  }
-  if (!achievementState || achievementStateLoading || !energyState || energyStateLoading) {
-    return renderShell(`<section class="panel"><div class="empty">正在读取体力与成就…</div></section>`);
-  }
-  if (achievementState.unavailable) {
-    return renderShell(`<section class="panel"><div class="empty">成就暂不可用，请稍后重试。</div></section>`);
-  }
-  const categories = achievementState.categories || [];
+  if (authState.account?.role !== "player") { homeView = "rooms"; return renderHome(); }
+  if (!achievementState) return renderShell(`<section class="panel"><div class="empty">正在读取成就…</div></section>`);
+  if (achievementState.unavailable) return renderShell(`<section class="panel stack"><p>成就暂不可用，请重试。</p><button type="button" data-action="retry-achievements">重新读取</button></section>`);
   const achievements = achievementState.achievements || [];
-  const visibleAchievements = filteredAndSortedAchievements(achievements);
-  const ownedTitles = achievementState.ownedTitles || [];
-  const filterOptions = [
-    { id: "all", label: "全部", count: achievements.length },
-    { id: "unfinished", label: "未完成", count: achievements.filter((item) => !item.completed).length },
-    { id: "claimable", label: "可领取", count: achievements.filter((item) => item.completed && !item.claimed).length },
-    { id: "completed", label: "已完成", count: achievements.filter((item) => item.claimed).length }
+  const categories = achievementState.categories || [];
+  if (!achievementFilter) achievementFilter = achievements.some((item) => item.completed && !item.claimed) ? "claimable" : "unfinished";
+  const visible = filteredAndSortedAchievements(achievements);
+  const pending = claimableAchievementIds(achievements, achievementCategory);
+  const categoryItems = achievementCategory ? achievements.filter((item) => item.category === achievementCategory) : achievements;
+  const options = [
+    { id: "claimable", label: "可领取", count: categoryItems.filter((item) => item.completed && !item.claimed).length },
+    { id: "unfinished", label: "进行中", count: categoryItems.filter((item) => !item.completed).length },
+    { id: "completed", label: "已领取", count: categoryItems.filter((item) => item.claimed).length },
+    { id: "all", label: "全部", count: categoryItems.length }
   ];
-  return renderShell(`
-    <section class="home-toolbar">
-      <div><span class="eyebrow">CAREER</span><h2>成就与称号</h2></div>
-      <button type="button" class="secondary compact-button" data-action="show-rooms">返回房间</button>
-    </section>
-    <section class="achievement-overview-grid">
-      <article class="panel energy-panel">
-        <div class="section-head"><div><span class="eyebrow">PVE ENERGY</span><h2>体力</h2></div><strong>⚡ ${energyState.unavailable ? "—" : `${escapeHtml(energyState.energy)} / ${escapeHtml(energyState.maximum)}`}</strong></div>
-        <p>PVE 每次开局消耗 ${escapeHtml(energyState.pveStartCost || 6)} 点；体力不足仍可参战，但本局不发钻石、也不计每日任务和 PVE 成就。重开不返还已消耗体力。</p>
-        <div class="energy-actions">
-          <span>${escapeHtml(energyRecoveryText(energyState))}</span>
-          <button type="button" data-action="purchase-energy" ${energyState.unavailable || !energyState.canPurchase || energyPurchaseInFlight ? "disabled" : ""}>${energyPurchaseInFlight ? "购买中…" : `💎 ${escapeHtml(energyState.purchaseDiamondCost || 200)} 购买 ${escapeHtml(energyState.purchaseAmount || 6)} 点`}</button>
-        </div>
-        ${!energyState.unavailable && !energyState.canPurchase ? `<small>体力超过 ${escapeHtml((energyState.maximum || 24) - (energyState.purchaseAmount || 6))} 点时不可购买，避免超过上限。</small>` : ""}
-      </article>
-      <article class="panel achievement-summary-panel">
-        <span class="eyebrow">PROGRESS</span>
-        <h2>${escapeHtml(achievementState.claimedCount || 0)} / ${escapeHtml(achievementState.totalCount || achievements.length)}</h2>
-        <p>已领取成就</p>
-        <strong>${achievementState.claimableCount ? `${escapeHtml(achievementState.claimableCount)} 项奖励待领取` : "继续完成生涯目标"}</strong>
-      </article>
-    </section>
-    <section class="panel title-equipment-panel">
-      <div class="section-head"><div><h2>装备称号</h2><p>牌桌和排行榜中，称号显示在昵称上方；长昵称会自动省略。</p></div><span class="tag">已拥有 ${escapeHtml(ownedTitles.length)}</span></div>
-      <div class="title-choice-list">
-        <button type="button" class="title-choice ${achievementState.equippedTitleId ? "secondary" : "active"}" data-action="equip-title" data-title-id="" ${titleEquipInFlight ? "disabled" : ""}>不装备</button>
-        ${ownedTitles.map((title) => `<button type="button" class="title-choice ${achievementState.equippedTitleId === title.id ? "active" : "secondary"}" data-action="equip-title" data-title-id="${escapeHtml(title.id)}" ${titleEquipInFlight ? "disabled" : ""}>${renderEquippedTitle(title)}</button>`).join("")}
-      </div>
-      ${ownedTitles.length ? "" : `<div class="empty">获得成就或活动称号后，可在这里自由装备。</div>`}
-    </section>
-    <section class="panel">
-      <div class="section-head"><div><h2>成就筛选</h2><p>默认优先显示可领取项目，其次按完成进度排序。</p></div></div>
-      <div class="segmented" aria-label="成就完成状态筛选">
-        ${filterOptions.map((option) => `<button type="button" class="${achievementFilter === option.id ? "" : "secondary"}" data-action="filter-achievements" data-filter="${option.id}">${option.label} ${option.count}</button>`).join("")}
-      </div>
-    </section>
-    <div class="achievement-category-list">
-      ${categories.filter((category) => visibleAchievements.some((item) => item.category === category.id)).map((category) => `
-        <section class="panel achievement-category">
-          <div class="section-head"><h2>${escapeHtml(category.name)}</h2><span class="tag">${achievements.filter((item) => item.category === category.id && item.claimed).length} / ${achievements.filter((item) => item.category === category.id).length}</span></div>
-          <div class="achievement-grid">${visibleAchievements.filter((item) => item.category === category.id).map(renderAchievementCard).join("")}</div>
-        </section>
-      `).join("") || `<section class="panel"><div class="empty">当前筛选下没有成就。</div></section>`}
-    </div>
-  `);
+  renderShell(`<section class="home-toolbar growth-heading"><div><span class="eyebrow">CAREER</span><h2>成就与称号</h2><p class="meta">已领取 ${escapeHtml(achievementState.claimedCount || 0)} / ${escapeHtml(achievementState.totalCount || achievements.length)} 项</p></div></section>
+    <div class="segmented growth-tabs" aria-label="成就页面"><button type="button" class="${achievementPageTab === "goals" ? "active" : "secondary"}" data-action="achievement-tab" data-tab="goals">成就目标</button><button type="button" class="${achievementPageTab === "titles" ? "active" : "secondary"}" data-action="achievement-tab" data-tab="titles">我的称号</button></div>
+    ${achievementPageTab === "titles" ? renderAchievementTitles() : `
+      <section class="panel achievement-filters">
+        <div class="segmented achievement-status-tabs" aria-label="成就状态">${options.map((option) => `<button type="button" class="${achievementFilter === option.id ? "active" : "secondary"}" data-action="filter-achievements" data-filter="${option.id}" aria-pressed="${achievementFilter === option.id}">${option.label} <small>${option.count}</small></button>`).join("")}</div>
+        <div class="achievement-filter-tools"><label>分类<select data-action="achievement-category" aria-label="成就分类"><option value="">全部分类</option>${categories.map((category) => `<option value="${escapeHtml(category.id)}" ${achievementCategory === category.id ? "selected" : ""}>${escapeHtml(category.name)}</option>`).join("")}</select></label>
+        ${pending.length || (achievementFilter === "claimable" && recentlyClaimedAchievements.size) ? `<button type="button" data-action="claim-visible-achievements" ${achievementClaimInFlight || !pending.length ? "disabled" : ""}>${achievementClaimInFlight === "batch" ? "领取中…" : pending.length ? `领取当前分类全部 · ${pending.length}项` : "当前分类奖励已领取"}</button>` : ""}</div>
+      </section>
+      <section class="achievement-list" aria-label="成就目标">${visible.slice(0, achievementVisibleCount).map((item) => renderAchievementCard({ ...item, categoryLabel: categories.find((category) => category.id === item.category)?.name })).join("") || `<div class="panel empty">${achievementFilter === "claimable" ? "当前分类没有待领奖励，可查看进行中的目标。" : "当前筛选下没有成就。"}</div>`}</section>
+      ${visible.length > achievementVisibleCount ? `<button type="button" class="secondary growth-load-more" data-action="more-achievements">显示更多 · 还有 ${visible.length - achievementVisibleCount} 项</button>` : ""}
+    `}`);
 }
 
 const warEffortResourceCopy = Object.freeze({
@@ -5115,16 +5174,8 @@ function renderBattleHeroPreview() {
 }
 
 function renderHeroSectionNav(active) {
-  return `
-    <section class="home-toolbar hero-home-toolbar">
-      <div class="segmented home-tabs hero-tabs" role="tablist" aria-label="英雄系统模块">
-        <button type="button" class="${active === "hero-home" ? "active" : "secondary"}" data-action="show-hero-home">家园</button>
-        <button type="button" class="${active === "hero-catalog" ? "active" : "secondary"}" data-action="show-hero-catalog">图鉴</button>
-        <button type="button" class="${active === "hero-gacha" ? "active" : "secondary"}" data-action="show-hero-gacha">抽卡</button>
-      </div>
-      <button type="button" class="secondary" data-action="show-rooms">返回房间</button>
-    </section>
-  `;
+  if (active === "hero-home") return "";
+  return `<div class="segmented growth-tabs" aria-label="英雄系统模块"><button type="button" class="${active === "hero-catalog" ? "active" : "secondary"}" data-action="show-hero-catalog">英雄图鉴</button><button type="button" class="${active === "hero-gacha" ? "active" : "secondary"}" data-action="show-hero-gacha">抽卡与兑换</button></div>`;
 }
 
 function renderHeroLoadingPage(active) {
@@ -5132,83 +5183,132 @@ function renderHeroLoadingPage(active) {
 }
 
 function renderHomeRegionCard(region) {
-  const placed = region.ownedUnit || null;
-  const extraPlaced = region.extraOwnedUnit || null;
-  const secondExtraPlaced = region.secondExtraOwnedUnit || null;
-  const assignedIds = new Set((heroHomeState?.regions || []).flatMap((item) => [item.unitId, item.extraUnitId, item.secondExtraUnitId]).filter(Boolean));
-  const candidates = (heroHomeState?.ownedUnits || []).filter((unit) => unit.regionId === region.id);
-  const maxProductionHours = Number(region.maxProductionHours || 6);
-  const productionMultiplier = Number(region.productionMultiplier);
-  const productionBonusPercent = Number.isFinite(productionMultiplier)
-    ? Math.max(0, productionMultiplier - 1) * 100
-    : Math.max(0, Number(region.level) || 0) * Number(heroHomeState?.rules?.productionBonusPerLevel || 0) * 100;
-  const ratePerHour = formatHeroProductionNumber(region.ratePerHour);
-  const primaryRatePerHour = formatHeroProductionNumber(region.primaryRatePerHour);
-  const extraRatePerHour = formatHeroProductionNumber(region.extraRatePerHour);
-  const secondExtraRatePerHour = formatHeroProductionNumber(region.secondExtraRatePerHour);
-  const progress = Math.max(0, Math.min(100, Number(region.productionHours || 0) / maxProductionHours * 100));
-  return `
-    <article class="home-region-card region-${escapeHtml(region.id)}">
-      <header>
-        <span class="home-region-icon" aria-hidden="true">${escapeHtml(region.icon || "◇")}</span>
-        <div><h3>${escapeHtml(region.name)} · Lv.${escapeHtml(region.level || 0)}</h3><span>产出 +${escapeHtml(formatHeroProductionNumber(productionBonusPercent, 1))}% · 总计 ${escapeHtml(ratePerHour)} 钻/小时 · 最多累计${escapeHtml(maxProductionHours)}小时</span></div>
-      </header>
-      <div class="home-region-worker ${placed ? "occupied" : "empty"} ${placed?.cardImage ? "hero-card-worker" : ""}">
-        ${placed?.cardImage ? `
-          <button type="button" class="home-hero-card-button" data-action="open-hero-card-preview" data-unit-id="${escapeHtml(placed.id)}" aria-label="查看${escapeHtml(placed.name)}卡牌大图与技能">
-            ${heroCardArtwork(placed, "home-hero-card-art", "", "medium")}
-            <span>点击查看大图与技能</span>
-          </button>
-          <div class="home-region-card-copy">
-            <strong>${escapeHtml(placed.name)}</strong>
-            ${heroStars(placed.stars)}
-            <span class="meta">主栏每小时 ${escapeHtml(primaryRatePerHour)} 钻石</span>
-            <div class="home-region-skill">
-              <b>${escapeHtml(placed.skillName)}</b>
-              <p>${escapeHtml(placed.skillDescription)}</p>
-            </div>
-          </div>
-        ` : `
-          ${heroUnitBadge(placed, "large")}
-          <div>
-            <strong>${escapeHtml(placed?.name || "尚未派驻")}</strong>
-            ${placed ? heroStars(placed.stars) : `<span class="meta">主栏空置</span>`}
-            ${placed ? `<span class="meta">主栏每小时 ${escapeHtml(primaryRatePerHour)} 钻石</span>` : ""}
-          </div>
-        `}
+  const slots = regionSlots(region).filter((slot) => slot.unlocked);
+  const placed = slots.find((slot) => slot.unit)?.unit;
+  const hours = Number(region.productionHours || 0), maximum = Number(region.maxProductionHours || 6);
+  return `<article class="home-region-card region-${escapeHtml(region.id)} compact-region-card">
+    <div class="region-card-overview">
+      ${placed?.cardImage ? `<button type="button" class="home-hero-card-button" data-action="open-hero-card-preview" data-unit-id="${escapeHtml(placed.id)}" aria-label="查看${escapeHtml(placed.name)}完整卡面">${heroCardArtwork(placed, "region-summary-art", "", "medium")}</button>` : heroUnitBadge(placed, "large")}
+      <div class="region-summary-copy"><div class="section-head"><h3>${escapeHtml(region.name)} · Lv.${escapeHtml(region.level)}</h3>${region.isFull ? `<span class="tag accent">已满仓</span>` : ""}</div>
+        <p>${escapeHtml(placed?.name || "尚未派驻角色")}${placed ? heroStars(placed.stars) : ""}</p>
+        <p class="meta">总计 ${formatHeroProductionNumber(region.ratePerHour)} 钻/小时 · ${slots.filter((slot) => slot.unit).length}/${slots.length} 槽已派驻</p>
+        <div class="home-production-track"><i style="width:${Math.min(100, hours / maximum * 100).toFixed(2)}%"></i></div>
+        <span class="meta">${hours.toFixed(1)} / ${maximum} 小时${!Number(region.ratePerHour) ? " · 暂无产出" : ""}</span>
       </div>
-      <div class="home-production">
-        <div class="home-production-head"><span>已生产 ${Number(region.productionValue || 0).toFixed(2)} 💎</span><b>${Number(region.productionHours || 0).toFixed(1)} / ${escapeHtml(maxProductionHours)}小时</b></div>
-        <div class="home-production-track"><i style="width:${progress.toFixed(2)}%"></i></div>
-        <div class="home-region-actions">
-          <button type="button" data-action="collect-home" data-region-id="${escapeHtml(region.id)}" ${heroActionInFlight ? "disabled" : ""}>领取 ${region.collectableDiamonds || 0} 💎</button>
+    </div>
+    <div class="region-summary-actions"><strong>可领取 ${escapeHtml(region.collectableDiamonds || 0)} 💎</strong><button type="button" data-action="collect-home" data-region-id="${escapeHtml(region.id)}" ${heroActionInFlight || !Number(region.collectableDiamonds) ? "disabled" : ""}>领取</button><button type="button" class="secondary" data-action="manage-home-region" data-region-id="${escapeHtml(region.id)}">管理</button></div>
+  </article>`;
+}
 
-          <button type="button" class="secondary" data-action="upgrade-home-region" data-region-id="${escapeHtml(region.id)}" ${!region.upgradeCost || Number(heroHomeState?.buildingMaterials || 0) < Number(region.upgradeCost) || heroActionInFlight ? "disabled" : ""}>${region.upgradeCost ? `升级 · ${escapeHtml(region.upgradeCost)}建材` : `已满${escapeHtml(heroHomeState?.rules?.maxRegionLevel || 200)}级`}</button>
-        </div>
-      </div>
-      <div class="home-assignment-list">
-        <span class="meta">选择本区角色</span>
-        <div>
-          ${candidates.map((unit) => {
-            const active = placed?.id === unit.id;
-            const unavailable = assignedIds.has(unit.id) && !active;
-            return `<button type="button" class="home-unit-choice ${active ? "active" : "secondary"}" data-action="assign-home-unit" data-slot="primary" data-region-id="${escapeHtml(region.id)}" data-unit-id="${escapeHtml(unit.id)}" ${active || unavailable || heroActionInFlight ? "disabled" : ""}>${heroUnitBadge(unit, "tiny")}<span>${escapeHtml(unit.name)}</span></button>`;
-          }).join("") || `<span class="meta">尚未获得本区角色，请先抽卡</span>`}
-          ${placed ? `<button type="button" class="secondary home-unit-choice" data-action="assign-home-unit" data-slot="primary" data-region-id="${escapeHtml(region.id)}" data-unit-id="" ${heroActionInFlight ? "disabled" : ""}><span class="hero-unit-badge tiny empty">空</span><span>移除</span></button>` : ""}
-        </div>
-      </div>
-      ${region.extraSlotUnlocked ? `<div class="home-assignment-list"><span class="meta">100级附加英雄栏位（50%效率产出）</span><div>${candidates.filter((unit) => unit.type === "hero").map((unit) => {
-        const active = extraPlaced?.id === unit.id;
-        const unavailable = assignedIds.has(unit.id) && !active;
-        return `<button type="button" class="home-unit-choice ${active ? "active" : "secondary"}" data-action="assign-home-unit" data-slot="extra" data-region-id="${escapeHtml(region.id)}" data-unit-id="${escapeHtml(unit.id)}" ${active || unavailable || heroActionInFlight ? "disabled" : ""}>${heroUnitBadge(unit, "tiny")}<span>${escapeHtml(unit.name)}</span></button>`;
-      }).join("")}${extraPlaced ? `<button type="button" class="secondary home-unit-choice" data-action="assign-home-unit" data-slot="extra" data-region-id="${escapeHtml(region.id)}" data-unit-id="" ${heroActionInFlight ? "disabled" : ""}><span class="hero-unit-badge tiny empty">空</span><span>移除</span></button>` : ""}</div>${extraPlaced ? `<div class="home-region-actions"><span>${escapeHtml(extraPlaced.name)} ${heroStars(extraPlaced.stars)} · 每小时 ${escapeHtml(extraRatePerHour)} 钻石</span></div>` : ""}</div>` : ""}
-      ${region.secondExtraSlotUnlocked ? `<div class="home-assignment-list"><span class="meta">200级附加英雄栏位（50%效率产出）</span><div>${candidates.filter((unit) => unit.type === "hero").map((unit) => {
-        const active = secondExtraPlaced?.id === unit.id;
-        const unavailable = assignedIds.has(unit.id) && !active;
-        return `<button type="button" class="home-unit-choice ${active ? "active" : "secondary"}" data-action="assign-home-unit" data-slot="extra2" data-region-id="${escapeHtml(region.id)}" data-unit-id="${escapeHtml(unit.id)}" ${active || unavailable || heroActionInFlight ? "disabled" : ""}>${heroUnitBadge(unit, "tiny")}<span>${escapeHtml(unit.name)}</span></button>`;
-      }).join("")}${secondExtraPlaced ? `<button type="button" class="secondary home-unit-choice" data-action="assign-home-unit" data-slot="extra2" data-region-id="${escapeHtml(region.id)}" data-unit-id="" ${heroActionInFlight ? "disabled" : ""}><span class="hero-unit-badge tiny empty">空</span><span>移除</span></button>` : ""}</div>${secondExtraPlaced ? `<div class="home-region-actions"><span>${escapeHtml(secondExtraPlaced.name)} ${heroStars(secondExtraPlaced.stars)} · 每小时 ${escapeHtml(secondExtraRatePerHour)} 钻石</span></div>` : ""}</div>` : `<div class="home-assignment-list"><span class="meta">区域达到200级解锁第二个附加英雄栏位（50%效率产出）</span></div>`}
-    </article>
-  `;
+function homeCandidateRate(region, slot, unit) {
+  if (!unit) return Number(region.ratePerHour || 0) - Number(slot.rate || 0);
+  const rules = heroHomeState.rules || {};
+  const rates = unit.type !== "hero" ? rules.minionProduction : unit.rarity === "ssr" ? rules.ssrProduction : rules.srProduction;
+  const base = Number(rates?.[Math.max(0, Number(unit.stars || 1) - 1)] || 0);
+  const efficiency = slot.id === "primary" ? 1 : Number(rules.extraSlotProductionEfficiency ?? 0.5);
+  return Number(region.ratePerHour || 0) - Number(slot.rate || 0) + base * efficiency * Number(region.productionMultiplier || 1);
+}
+
+function renderGrowthDialog() {
+  if (!growthDialog || authState.account?.role !== "player") return "";
+  const dialog = growthDialog;
+  let title = "确认操作", body = "";
+  const region = (heroHomeState?.regions || []).find((item) => item.id === dialog.regionId);
+  if (["region", "assign", "region-upgrade"].includes(dialog.type) && !region) return "";
+  const locked = Boolean(heroActionInFlight);
+  const close = `<button type="button" class="secondary" data-action="close-growth-dialog">关闭</button>`;
+  const back = region && dialog.type !== "region" ? `<button type="button" class="secondary" data-action="manage-home-region" data-region-id="${escapeHtml(region.id)}">返回区域</button>` : "";
+  if (dialog.type === "region") {
+    title = `${region.name} · Lv.${region.level}`;
+    body = `<div class="region-management-summary"><strong>${formatHeroProductionNumber(region.ratePerHour)} 钻/小时</strong><span>最多累计 ${escapeHtml(region.maxProductionHours)} 小时</span><span>建材 ${escapeHtml(heroHomeState.buildingMaterials || 0)}</span></div>
+      <div class="region-slot-list">${regionSlots(region).map((slot) => `<article class="region-slot"><div>${slot.unit ? heroUnitBadge(slot.unit) : `<span class="hero-unit-badge empty">空</span>`}</div><div><strong>${slot.label}</strong><p>${escapeHtml(slot.unit?.name || (slot.unlocked ? "尚未派驻" : `${slot.level}级解锁`))}</p>${slot.unit ? `${heroStars(slot.unit.stars)}<span class="meta">${formatHeroProductionNumber(slot.rate)} 钻/小时</span>` : ""}</div>${slot.unlocked ? `<button type="button" class="secondary" data-action="open-home-assignment" data-region-id="${escapeHtml(region.id)}" data-slot="${slot.id}" ${locked ? "disabled" : ""}>${slot.unit ? "更换" : "派驻"}</button>` : `<span class="tag">未解锁</span>`}</article>`).join("")}</div>
+      <div class="region-upgrade-summary"><div><strong>区域升级</strong><p class="meta">当前产出加成 +${formatHeroProductionNumber((Number(region.productionMultiplier || 1) - 1) * 100, 1)}%</p>${region.upgradeCost && Number(heroHomeState.buildingMaterials || 0) < Number(region.upgradeCost) ? `<p class="meta">还差 ${Number(region.upgradeCost) - Number(heroHomeState.buildingMaterials || 0)} 建材</p>` : ""}</div><button type="button" data-action="upgrade-home-region" data-region-id="${escapeHtml(region.id)}" ${locked || !region.upgradeCost || Number(heroHomeState.buildingMaterials || 0) < Number(region.upgradeCost) ? "disabled" : ""}>${region.upgradeCost ? `查看升级 · ${region.upgradeCost}建材` : "已满级"}</button></div>
+      <details data-ui-details="production-rule"><summary>生产规则</summary><p class="meta">${escapeHtml(heroProductionRuleDescription())}</p><p class="meta">更换或移除角色会自动结算并领取旧产出。出战英雄在每局开局时选择。</p></details>`;
+  } else if (dialog.type === "assign") {
+    const slot = regionSlots(region).find((item) => item.id === dialog.slot && item.unlocked);
+    if (!slot) return "";
+    title = `${region.name} · ${slot.label}`;
+    const occupied = new Set((heroHomeState.regions || []).flatMap((item) => regionSlots(item).filter((other) => item.id !== region.id || other.id !== slot.id).map((other) => other.unit?.id).filter(Boolean)));
+    const candidates = (heroHomeState.ownedUnits || []).filter((unit) => unit.regionId === region.id && (slot.id === "primary" || unit.type === "hero"));
+    const selected = candidates.find((unit) => unit.id === dialog.unitId);
+    body = `<p class="meta">选好后确认派驻；同一角色不能重复派驻。更换会结算并领取旧角色的整数产出。</p>
+      <div class="home-candidate-list" data-preserve-scroll="home-candidates">${candidates.map((unit) => `<button type="button" class="secondary home-candidate ${unit.id === dialog.unitId ? "active" : ""}" data-action="choose-home-candidate" data-unit-id="${escapeHtml(unit.id)}" aria-pressed="${unit.id === dialog.unitId}" ${occupied.has(unit.id) || locked ? "disabled" : ""}>${heroUnitBadge(unit)}<span><strong>${escapeHtml(unit.name)}</strong>${heroStars(unit.stars)}<small>${occupied.has(unit.id) ? "已在其他槽位派驻" : `区域总时薪 → ${formatHeroProductionNumber(homeCandidateRate(region, slot, unit))} 钻`}</small></span></button>`).join("") || `<div class="empty">尚未拥有可派驻角色，可前往英雄图鉴或抽卡。</div>`}</div>
+      <div class="dialog-actions">${slot.unit ? `<button type="button" class="secondary" data-action="choose-home-candidate" data-unit-id="" ${locked ? "disabled" : ""}>${dialog.unitId === "" ? "已选择移除" : "移除本槽角色"}</button>` : ""}<button type="button" data-action="confirm-home-assignment" ${locked || dialog.unitId === (slot.unit?.id || "") || (dialog.unitId && (!selected || occupied.has(dialog.unitId))) ? "disabled" : ""}>${locked ? "派驻中…" : dialog.unitId ? `确认派驻${escapeHtml(selected?.name || "")}` : "确认移除"}</button></div>`;
+  } else if (dialog.type === "region-upgrade") {
+    title = `${region.name} · 升级一级`;
+    const nextLevel = Number(region.level) + 1;
+    const nextMultiplier = Number(region.productionMultiplier || 1) + Number(heroHomeState.rules?.productionBonusPerLevel || 0.005);
+    body = `<div class="growth-confirm-summary"><strong>Lv.${region.level} → Lv.${nextLevel}</strong><p>区域时薪：${formatHeroProductionNumber(region.ratePerHour)} → ${formatHeroProductionNumber(Number(region.ratePerHour || 0) / Number(region.productionMultiplier || 1) * nextMultiplier)} 钻石</p><p>累计上限：${region.maxProductionHours} → ${Number(region.maxProductionHours) + (nextLevel % 10 === 0 ? 0.5 : 0)} 小时</p>${[100, 200].includes(nextLevel) ? `<p>解锁${nextLevel === 200 ? "第二个" : "第一个"}附加英雄槽</p>` : ""}<p>消耗 ${escapeHtml(region.upgradeCost)} 建材 · 当前持有 ${escapeHtml(heroHomeState.buildingMaterials || 0)}</p></div><button type="button" data-action="confirm-region-upgrade" ${locked || !region.upgradeCost || Number(heroHomeState.buildingMaterials || 0) < Number(region.upgradeCost) ? "disabled" : ""}>${locked ? "升级中…" : "确认升级一级"}</button>`;
+  } else if (dialog.type === "gacha") {
+    title = "确认抽卡";
+    const cost = gachaPullCost(heroHomeState, dialog.count);
+    body = `<div class="growth-confirm-summary"><strong>${dialog.count === 100 ? "百连" : dialog.count === 10 ? "十连" : "单抽"}</strong><p>本次消耗 ${escapeHtml(cost)} 钻石</p><p>当前余额 ${escapeHtml(heroHomeState?.balance || 0)} 钻石</p><p class="meta">结果将直接计入账号，完成后可查看本次结果。</p></div><button type="button" data-action="confirm-gacha-pull" ${locked || cost === null || Number(heroHomeState?.balance || 0) < cost ? "disabled" : ""}>${locked ? "抽取中…" : `确认花费 ${cost} 钻石`}</button>`;
+  } else if (dialog.type === "points") {
+    const unit = heroUnitById(dialog.unitId);
+    if (!unit) return "";
+    title = `兑换${unit.name}`;
+    const owned = ownedHeroUnit(unit.id), cost = Number(heroHomeState.rules?.ssrChoicePointCost || 1000);
+    const unlocked = !unit.advancementFrom || (heroHomeState.advancements || []).some((item) => item.ssrId === unit.id && item.claimed);
+    body = `<div class="growth-confirm-summary"><p>消耗 ${cost} 抽卡积分 · 当前 ${escapeHtml(heroHomeState.gachaPoints || 0)} 积分</p><strong>${!owned ? "解锁1星英雄" : Number(owned.stars) >= 5 ? "获得200通用碎片" : "获得40专属碎片"}</strong><p class="meta">兑换不改变抽卡保底；进阶专属英雄仍需先领取进阶。</p></div><button type="button" data-action="confirm-hero-point-exchange" ${locked || !unlocked || Number(heroHomeState.gachaPoints || 0) < cost ? "disabled" : ""}>${locked ? "兑换中…" : "确认兑换"}</button>`;
+  }
+  return `<div class="modal-backdrop growth-dialog-backdrop"><section class="modal-card growth-dialog" role="dialog" aria-modal="true" aria-label="${escapeHtml(title)}"><div class="section-head"><h2>${escapeHtml(title)}</h2>${close}</div>${back}${dialog.error ? `<p class="status bad" role="alert">${escapeHtml(dialog.error)}</p>` : ""}${body}</section></div>`;
+}
+
+function handleGrowthAction(action, target) {
+  if (authState.account?.role !== "player" || session) return false;
+  const tab = target.dataset.tab;
+  if (action === "show-personal-hub") { homeView = "personal-hub"; homeJoinOpen = false; }
+  else if (action === "home-content-tab") {
+    if (!["production", "daily", "dispatch"].includes(tab)) return true;
+    heroHomeTab = tab; growthDialog = null;
+  } else if (action === "achievement-tab") {
+    if (!["goals", "titles"].includes(tab)) return true;
+    achievementPageTab = tab;
+  } else if (action === "preview-title") pendingTitleId = target.dataset.titleId || "";
+  else if (action === "hero-catalog-filter") {
+    if (!["owned", "all", "upgrade"].includes(target.dataset.filter)) return true;
+    heroCatalogFilter = target.dataset.filter;
+    window.scrollTo({ top: 0, behavior: "instant" });
+  }
+  else if (action === "more-achievements") achievementVisibleCount += 24;
+  else if (action === "claim-visible-achievements") { claimVisibleAchievementRewards(); return true; }
+  else if (action === "retry-achievements") { achievementState = null; ensureAchievementState(true); }
+  else if (action === "retry-heroes") { heroHomeState = null; ensureHeroHomeState(true); }
+  else if (action === "manage-home-region") growthDialog = { type: "region", regionId: target.dataset.regionId };
+  else if (action === "open-home-assignment") {
+    const region = (heroHomeState?.regions || []).find((item) => item.id === target.dataset.regionId);
+    const slot = region && regionSlots(region).find((item) => item.id === target.dataset.slot && item.unlocked);
+    if (!slot) return true;
+    growthDialog = { type: "assign", regionId: region.id, slot: slot.id, unitId: slot.unit?.id || "" };
+  } else if (action === "choose-home-candidate" && growthDialog?.type === "assign") {
+    growthDialog.unitId = target.dataset.unitId || ""; growthDialog.error = "";
+  } else if (action === "confirm-home-assignment" && growthDialog?.type === "assign") {
+    assignHeroHomeUnit(growthDialog.regionId, growthDialog.unitId, growthDialog.slot); return true;
+  } else if (action === "upgrade-home-region") growthDialog = { type: "region-upgrade", regionId: target.dataset.regionId };
+  else if (action === "confirm-region-upgrade" && growthDialog?.type === "region-upgrade") {
+    upgradeHeroHomeRegion(growthDialog.regionId); return true;
+  } else if (action === "close-growth-dialog") growthDialog = null;
+  else if (action === "gacha-tab") {
+    if (!["draw", "exchange"].includes(tab)) return true;
+    heroGachaTab = tab;
+  } else if (action === "gacha-result-filter") {
+    if (!["all", "heroes", "materials", "minions"].includes(target.dataset.filter)) return true;
+    gachaResultFilter = target.dataset.filter; gachaVisibleCount = 20;
+  } else if (action === "more-gacha-results") gachaVisibleCount += 20;
+  else if (action === "pull-hero-gacha") {
+    if (heroActionInFlight) return true;
+    const count = Number(target.dataset.pullCount || 1), cost = gachaPullCost(heroHomeState, count);
+    if (cost === null) return true;
+    if (cost === 0) { pullHeroCards(count); return true; }
+    growthDialog = { type: "gacha", count };
+  } else if (action === "confirm-gacha-pull" && growthDialog?.type === "gacha") {
+    pullHeroCards(growthDialog.count); return true;
+  } else if (action === "exchange-hero-points") growthDialog = { type: "points", unitId: target.dataset.unitId };
+  else if (action === "confirm-hero-point-exchange" && growthDialog?.type === "points") {
+    exchangeHeroPoints(growthDialog.unitId); return true;
+  } else return false;
+  render();
+  return true;
 }
 
 const HERO_TASK_COLOR_META = Object.freeze({
@@ -5265,6 +5365,8 @@ function renderHeroTask(task, occupiedHeroIds) {
         <p>满足条件后，其余名额可任意补足</p>
       </div>
       ${task.status === "available" ? `
+        <div class="hero-task-actions"><button type="button" data-action="dispatch-hero-task" data-auto-select="true" data-task-id="${escapeHtml(task.taskId)}" ${heroActionInFlight || availableHeroCount < Number(task.heroCount) ? "disabled" : ""}>${taskInFlight ? "正在派遣…" : "一键派遣"}</button></div>
+        <details class="growth-disclosure" data-ui-details="task-${escapeHtml(task.taskId)}"><summary>手动选择英雄</summary>
         <div class="hero-task-roster-head"><b>选择英雄</b><span>${escapeHtml(availableHeroCount)} 名空闲 · 可手动搭配</span></div>
         <div class="hero-task-choices">${heroes.map((hero) => {
           const occupied = occupiedHeroIds.has(hero.id);
@@ -5278,9 +5380,8 @@ function renderHeroTask(task, occupiedHeroIds) {
           </label>`;
         }).join("")}</div>
         <div class="hero-task-actions">
-          <button type="button" data-action="dispatch-hero-task" data-auto-select="true" data-task-id="${escapeHtml(task.taskId)}" ${heroActionInFlight || availableHeroCount < Number(task.heroCount) ? "disabled" : ""}>${taskInFlight ? "正在派遣…" : "一键派遣"}</button>
           <button type="button" class="secondary" data-action="dispatch-hero-task" data-task-id="${escapeHtml(task.taskId)}" ${heroActionInFlight || availableHeroCount < Number(task.heroCount) ? "disabled" : ""}>派遣已选英雄</button>
-        </div>
+        </div></details>
       ` : ""}
       ${task.status === "running" ? `
         <div class="hero-task-status-box running">
@@ -5349,38 +5450,15 @@ function renderDailyGameTasks() {
 }
 
 function renderHeroHomePage() {
-  if (authState.account?.role !== "player") {
-    homeView = "login";
-    return renderLogin();
-  }
+  if (authState.account?.role !== "player") { homeView = "login"; return renderLogin(); }
   ensureHeroHomeState();
   if (!heroHomeState || heroHomeState.unavailable) return renderHeroLoadingPage("hero-home");
-  renderShell(`
-    ${renderHeroSectionNav("hero-home")}
-    <section class="panel hero-home-hero">
-      <div>
-        <span class="eyebrow">HERO HOME</span>
-        <h2>英雄家园</h2>
-        <p>派驻角色持续生产钻石；出战英雄在每局开局时从随机候选中选择。</p>
-      </div>
-      <div class="hero-home-summary">
-        <span><small>当前钻石</small><b>💎 ${escapeHtml(heroHomeState.balance || 0)}</b></span>
-        <span><small>建材</small><b>▰ ${escapeHtml(heroHomeState.buildingMaterials || 0)}</b></span>
-        <span><small>出战英雄</small><b>开局选将</b></span>
-        <button type="button" data-action="collect-home" data-region-id="all" ${heroActionInFlight ? "disabled" : ""}>一键领取</button>
-      </div>
-    </section>
-    <section class="home-region-grid">
-      ${(heroHomeState.regions || []).map(renderHomeRegionCard).join("")}
-    </section>
-    ${renderDailyGameTasks()}
-    ${renderHeroTasks()}
-    <section class="panel hero-home-note">
-      <strong>生产规则</strong>
-      <span>${escapeHtml(heroProductionRuleDescription())}</span>
-    </section>
-    ${renderHeroCardPreview(heroUnitById(heroCardPreviewUnitId))}
-  `);
+  const total = (heroHomeState.regions || []).reduce((sum, region) => sum + Number(region.collectableDiamonds || 0), 0);
+  const dailyPending = (heroHomeState.dailyTasks?.tasks || []).filter((task) => task.completed && !task.claimed).length + Number(Boolean(heroHomeState.dailyTasks?.completionBonus?.completed && !heroHomeState.dailyTasks?.completionBonus?.claimed));
+  const dispatchPending = (heroHomeState.tasks || []).filter((task) => task.status === "completed").length;
+  renderShell(`<section class="home-toolbar growth-heading"><div><span class="eyebrow">HERO HOME</span><h2>英雄家园</h2></div><div class="growth-wallet"><span>💎 ${escapeHtml(heroHomeState.balance || 0)}</span><span>建材 ${escapeHtml(heroHomeState.buildingMaterials || 0)}</span></div></section>
+    <div class="segmented growth-tabs" aria-label="家园内容">${[["production", "生产", 0], ["daily", "每日", dailyPending], ["dispatch", "派遣", dispatchPending]].map(([id, label, pending]) => `<button type="button" class="${heroHomeTab === id ? "active" : "secondary"}" data-action="home-content-tab" data-tab="${id}" aria-pressed="${heroHomeTab === id}">${label}${pending ? ` · ${pending}` : ""}</button>`).join("")}</div>
+    ${heroHomeTab === "production" ? `<section class="panel home-collect-summary"><div><span class="meta">三区合计可领取</span><strong>${total} 💎</strong><span class="meta">生产持续累计，满仓后暂停增加</span></div><button type="button" data-action="collect-home" data-region-id="all" ${heroActionInFlight || !total ? "disabled" : ""}>${heroActionInFlight.startsWith("collect:") ? "领取中…" : "一键领取"}</button></section><section class="home-region-grid compact-region-grid">${(heroHomeState.regions || []).map(renderHomeRegionCard).join("")}</section>` : heroHomeTab === "daily" ? renderDailyGameTasks() : renderHeroTasks()}`);
 }
 
 function renderAdvancementTasks(unit) {
@@ -5395,50 +5473,38 @@ function renderAdvancementTasks(unit) {
     <button type="button" data-action="claim-hero-advancement" data-unit-id="${escapeHtml(unit.id)}" ${!advancement.unlocked || !advancement.complete || heroActionInFlight ? "disabled" : ""}>${advancement.complete ? "完成进阶并领取SSR" : "进阶任务进行中"}</button></div>`;
 }
 
-function renderCatalogUnit(unit) {
+function heroCanUpgrade(unit) {
   const owned = ownedHeroUnit(unit.id);
-  const cost = owned?.upgradeCost;
-  const effectiveUniversalFragments = unit.rarity === "ssr"
-    ? Math.floor(Number(heroHomeState?.universalFragments || 0) / 10)
-    : Number(heroHomeState?.universalFragments || 0);
-  const enough = owned && cost && (unit.type === "hero"
-    ? Number(owned.exclusiveFragments || 0) + effectiveUniversalFragments >= cost
-    : Number(owned.exclusiveFragments || 0) >= cost);
-  return `
-    <article class="hero-catalog-card ${owned ? "owned" : "locked"}">
-      ${unit.cardImage ? `<div class="hero-catalog-art">${heroCardArtwork(unit, "hero-catalog-card-art", "", "medium")}</div>` : heroUnitBadge({ ...unit, stars: owned?.stars }, "catalog")}
-      <div class="hero-catalog-copy">
-        <div class="hero-catalog-title"><strong class="hero-display-name">${heroDisplayName(unit)}</strong><span class="tag ${unit.rarity === "ssr" ? "good" : ""}">${unit.type === "hero" ? escapeHtml(String(unit.rarity || "sr").toUpperCase()) : "小兵"}</span>${unit.gender ? `<span class="tag">${unit.gender === "female" ? "女" : "男"}</span>` : ""}<span class="tag">${escapeHtml(heroHomeState.regions.find((region) => region.id === unit.regionId)?.name || "")}</span></div>
-        ${owned ? heroStars(owned.stars) : `<span class="hero-locked-label">未获得</span>`}
-        ${unit.skillName ? `<p><b>${escapeHtml(unit.skillName)}</b> · ${escapeHtml(unit.skillDescription)}</p>` : `<p>无牌局技能，稳定生产少量钻石。</p>`}
-        <div class="hero-fragment-line">
-          <span>专属碎片 <b>${owned ? escapeHtml(owned.exclusiveFragments || 0) : "—"}</b></span>
-          ${unit.type === "hero" ? `<span>通用碎片 <b>${escapeHtml(heroHomeState.universalFragments || 0)}</b></span>` : ""}
-        </div>
-      </div>
+  if (!owned || owned.stars >= 5 || !owned.upgradeCost) return false;
+  const universal = unit.type !== "hero" ? 0 : unit.rarity === "ssr" ? Math.floor(Number(heroHomeState.universalFragments || 0) / 10) : Number(heroHomeState.universalFragments || 0);
+  return Number(owned.exclusiveFragments || 0) + universal >= owned.upgradeCost;
+}
+
+function renderCatalogUnit(unit) {
+  const owned = ownedHeroUnit(unit.id), enough = heroCanUpgrade(unit), cost = owned?.upgradeCost;
+  const advancement = (heroHomeState.advancements || []).find((item) => item.srId === unit.id);
+  return `<article class="hero-catalog-card compact-catalog-card ${owned ? "owned" : "locked"}">
+    ${unit.cardImage ? `<button type="button" class="hero-catalog-art" data-action="open-hero-card-preview" data-unit-id="${escapeHtml(unit.id)}" aria-label="查看${escapeHtml(unit.name)}完整卡面">${heroCardArtwork(unit, "hero-catalog-card-art", "", "medium")}</button>` : heroUnitBadge({ ...unit, stars: owned?.stars }, "catalog")}
+    <div class="hero-catalog-copy"><div class="hero-catalog-title"><strong class="hero-display-name">${heroDisplayName(unit)}</strong><span class="tag ${unit.rarity === "ssr" ? "good" : ""}">${unit.type === "hero" ? escapeHtml(String(unit.rarity || "sr").toUpperCase()) : "小兵"}</span></div>${owned ? heroStars(owned.stars) : `<span class="hero-locked-label">未获得</span>`}${enough ? `<span class="tag good">可升星</span>` : advancement?.complete && !advancement.claimed ? `<span class="tag good">可领取进阶</span>` : ""}</div>
+    <details class="hero-catalog-details" data-ui-details="hero-${escapeHtml(unit.id)}"><summary>技能与养成</summary><p class="meta">${escapeHtml(heroHomeState.regions.find((region) => region.id === unit.regionId)?.name || "")}${unit.gender ? ` · ${unit.gender === "female" ? "女" : "男"}` : ""}</p>
+      ${unit.skillName ? `<p><b>${escapeHtml(unit.skillName)}</b> · ${escapeHtml(unit.skillDescription)}</p>` : `<p>无牌局技能，稳定生产少量钻石。</p>`}
+      <div class="hero-fragment-line"><span>专属碎片 <b>${owned ? escapeHtml(owned.exclusiveFragments || 0) : "—"}</b></span>${unit.type === "hero" ? `<span>通用碎片 <b>${escapeHtml(heroHomeState.universalFragments || 0)}</b></span>` : ""}</div>
       ${renderAdvancementTasks(unit)}
-      <div class="hero-upgrade-action">
-        ${!owned ? `<span>${unit.advancementFrom ? "完成对应五星SR进阶后获得并解锁抽取" : "抽到完整角色后解锁1星"}</span>` : owned.stars >= 5 ? `<b>已满5星</b>` : `<span>升${owned.stars + 1}星需要 ${cost} 专属碎片${unit.rarity === "ssr" ? "（不足部分10通用=1专属）" : ""}</span><button type="button" data-action="upgrade-hero-unit" data-unit-id="${escapeHtml(unit.id)}" ${!enough || heroActionInFlight ? "disabled" : ""}>${enough ? "确认升星" : "碎片不足"}</button>`}
-      </div>
-    </article>
-  `;
+      <div class="hero-upgrade-action">${!owned ? `<span>${unit.advancementFrom ? "完成对应五星SR进阶后获得并解锁抽取" : "抽到完整角色后解锁1星"}</span>` : owned.stars >= 5 ? `<b>已满5星</b>` : `<span>升${owned.stars + 1}星需要 ${cost} 专属碎片${unit.rarity === "ssr" ? "（不足部分10通用=1专属）" : ""}</span><button type="button" data-action="upgrade-hero-unit" data-unit-id="${escapeHtml(unit.id)}" ${!enough || heroActionInFlight ? "disabled" : ""}>${enough ? "确认升星" : "碎片不足"}</button>`}</div>
+    </details>
+  </article>`;
 }
 
 function renderHeroCatalogPage() {
-  if (authState.account?.role !== "player") {
-    homeView = "login";
-    return renderLogin();
-  }
+  if (authState.account?.role !== "player") { homeView = "login"; return renderLogin(); }
   ensureHeroHomeState();
   if (!heroHomeState || heroHomeState.unavailable) return renderHeroLoadingPage("hero-catalog");
-  renderShell(`
-    ${renderHeroSectionNav("hero-catalog")}
-    <section class="panel hero-catalog-head">
-      <div><span class="eyebrow">COLLECTION</span><h2>英雄图鉴</h2><p>查看收藏、碎片和升星进度。通用碎片只能补足已拥有英雄的升星消耗。</p></div>
-      <div class="fragment-wallet"><small>通用碎片</small><b>◆ ${escapeHtml(heroHomeState.universalFragments || 0)}</b></div>
-    </section>
-    <section class="hero-catalog-grid">${(heroHomeState.units || []).map(renderCatalogUnit).join("")}</section>
-  `);
+  const units = heroHomeState.units || [];
+  const filtered = units.filter((unit) => heroCatalogFilter === "owned" ? Boolean(ownedHeroUnit(unit.id)) : heroCatalogFilter === "upgrade" ? heroCanUpgrade(unit) : true);
+  renderShell(`${renderHeroSectionNav("hero-catalog")}
+    <section class="home-toolbar growth-heading"><div><span class="eyebrow">COLLECTION</span><h2>英雄图鉴</h2></div><div class="growth-wallet">通用碎片 ${escapeHtml(heroHomeState.universalFragments || 0)}</div></section>
+    <div class="segmented growth-tabs" aria-label="英雄筛选">${[["owned", "已拥有"], ["all", "全部图鉴"], ["upgrade", "可升星"]].map(([id, name]) => `<button type="button" class="${heroCatalogFilter === id ? "active" : "secondary"}" data-action="hero-catalog-filter" data-filter="${id}">${name}</button>`).join("")}</div>
+    <section class="hero-catalog-grid compact-catalog-grid">${filtered.map(renderCatalogUnit).join("") || `<div class="panel empty">${heroCatalogFilter === "owned" ? "尚未拥有角色，可查看全部图鉴或前往抽卡。" : "当前没有可升星的角色。"}</div>`}</section>`);
 }
 
 function renderGachaResult(result) {
@@ -5503,7 +5569,7 @@ function renderHeroPointExchange() {
   return `<section class="panel stack">
     <div class="section-head"><div><h2>积分自选 SSR</h2><p>每抽获得 1 积分，免费抽也计入；已补计历史抽卡。每 ${cost} 积分兑换 1 张，可多次兑换。</p></div><span class="tag">可用 ${points} 积分</span></div>
     <p class="meta">兑换不计抽卡次数、不增加积分、不改变保底。进阶专属 SSR 需先完成并领取进阶。</p>
-    <details class="hero-point-choice"><summary>选择要兑换的 SSR · ${heroes.length} 名</summary><div class="gacha-result-grid">${heroes.map((hero) => {
+    <details class="hero-point-choice" data-ui-details="point-choice"><summary>选择要兑换的 SSR · ${heroes.length} 名</summary><div class="gacha-result-grid">${heroes.map((hero) => {
       const owned = ownedHeroUnit(hero.id);
       const unlocked = !hero.advancementFrom || (heroHomeState.advancements || []).some((item) => item.ssrId === hero.id && item.claimed);
       const received = !owned ? "解锁 1 星英雄" : Number(owned.stars) >= 5 ? "获得 200 通用碎片" : "获得 40 专属碎片";
@@ -5517,43 +5583,40 @@ function renderHeroPointExchange() {
   </section>`;
 }
 
+function renderGachaResults() {
+  if (!heroGachaResults.length) return "";
+  const sum = gachaSummary(heroGachaResults);
+  const filtered = heroGachaResults.filter((result) => gachaResultFilter === "heroes" ? result.unit?.type === "hero" : gachaResultFilter === "materials" ? result.type === "materials" : gachaResultFilter === "minions" ? result.unit?.type === "minion" : true);
+  const priority = (result) => result.unit?.rarity === "ssr" ? 0 : result.unit?.type === "hero" ? 1 : result.type === "materials" ? 3 : 2;
+  const ordered = [...filtered].sort((left, right) => priority(left) - priority(right) || Number(left.index) - Number(right.index));
+  return `<section class="panel stack gacha-results-panel" id="gacha-results"><div class="section-head"><div><h2>${heroGachaResultKind === "exchange" ? "本次兑换结果" : `本次结果 · ${sum.total} 抽`}</h2><p>已由服务端入账 · 新获得角色 ${sum.newUnits} 名</p></div></div>
+    <div class="gacha-result-summary"><span>SSR <b>${sum.ssr}</b></span><span>SR <b>${sum.sr}</b></span><span>小兵 <b>${sum.minions}</b></span><span>建材 <b>${sum.materialAmount}</b></span></div>
+    <div class="segmented growth-tabs" aria-label="抽卡结果筛选">${[["all", "全部", sum.total], ["heroes", "英雄", sum.ssr + sum.sr], ["minions", "小兵", sum.minions], ["materials", "建材", sum.materials]].map(([id, name, count]) => `<button type="button" class="${gachaResultFilter === id ? "active" : "secondary"}" data-action="gacha-result-filter" data-filter="${id}">${name} ${count}</button>`).join("")}</div>
+    <div class="gacha-result-grid">${ordered.slice(0, gachaVisibleCount).map(renderGachaResult).join("") || `<div class="empty">本次没有此类结果。</div>`}</div>
+    ${ordered.length > gachaVisibleCount ? `<button type="button" class="secondary" data-action="more-gacha-results">显示更多 · 还有 ${ordered.length - gachaVisibleCount} 项</button>` : ""}
+  </section>`;
+}
+
 function renderHeroGachaPage() {
-  if (authState.account?.role !== "player") {
-    homeView = "login";
-    return renderLogin();
-  }
+  if (authState.account?.role !== "player") { homeView = "login"; return renderLogin(); }
   ensureHeroHomeState();
   if (!heroHomeState || heroHomeState.unavailable) return renderHeroLoadingPage("hero-gacha");
-  const freePullAvailable = Boolean(heroHomeState.freePullAvailable);
-  const singlePullPrice = Number(heroHomeState.rules?.singlePullPrice) || 300;
-  const tenPullPrice = Number(heroHomeState.rules?.tenPullPrice) || 2700;
-  const hundredPullPrice = Number(heroHomeState.rules?.hundredPullPrice) || 27000;
-  const heroPityPulls = Number(heroHomeState.rules?.pityPulls) || 50;
-  const ssrPityPulls = Number(heroHomeState.rules?.ssrPityPulls) || 200;
-  const singlePullDisabled = heroActionInFlight || (!freePullAvailable && Number(heroHomeState.balance || 0) < singlePullPrice);
-  const nextFreePullAt = heroHomeState.nextFreePullAt || "";
-  renderShell(`
-    ${renderHeroSectionNav("hero-gacha")}
-    <section class="panel hero-gacha-hero">
-      <div class="gacha-copy"><span class="eyebrow">SUMMON</span><h2>英雄召集</h2><p>每抽只获得一种结果：建材、英雄或小兵。</p></div>
-      <div class="gacha-status-grid">
-        <span><small>当前钻石</small><b>💎 ${escapeHtml(heroHomeState.balance || 0)}</b></span>
-        <span><small>${escapeHtml(heroPityPulls)}抽保底</small><b>还剩 ${escapeHtml(heroHomeState.pityRemaining)} 抽</b></span>
-        <span><small>${escapeHtml(ssrPityPulls)}抽SSR保底</small><b>还剩 ${escapeHtml(heroHomeState.ssrPityRemaining)} 抽</b></span>
-        <span><small>首次抽卡</small><b>${heroHomeState.firstPullGuaranteed ? "必得未拥有SR" : "已使用"}</b></span>
-        <span><small>抽卡积分</small><b>${escapeHtml(heroHomeState.gachaPoints || 0)} 积分</b></span>
-        <span><small>当前建材</small><b>▰ ${escapeHtml(heroHomeState.buildingMaterials || 0)}</b></span>
-        <span class="gacha-free-pull-status"><small>免费单抽</small><b>${freePullAvailable ? "现在可用" : "今日已使用"}</b><em>距北京时间 06:00 更新 <time data-hero-free-pull-countdown data-deadline-at="${escapeHtml(nextFreePullAt)}">${escapeHtml(heroFreePullCountdownText(nextFreePullAt))}</time></em></span>
-      </div>
-      <div class="gacha-actions">
-        <button type="button" data-action="pull-hero-gacha" data-pull-count="1" ${singlePullDisabled ? "disabled" : ""}>${freePullAvailable ? "免费单抽" : `单抽 · ${singlePullPrice}💎`}</button>
-        <button type="button" class="accent" data-action="pull-hero-gacha" data-pull-count="10" ${heroActionInFlight || Number(heroHomeState.balance || 0) < tenPullPrice ? "disabled" : ""}>十连 · ${tenPullPrice}💎 <small>9折</small></button>
-        <button type="button" class="accent" data-action="pull-hero-gacha" data-pull-count="100" ${heroActionInFlight || Number(heroHomeState.balance || 0) < hundredPullPrice ? "disabled" : ""}>百连 · ${hundredPullPrice}💎 <small>9折</small></button>
-      </div>
-      <div class="gacha-probability"><span>建材 40%（50个）</span><span>小兵 50%</span><span>SR 9%</span><span>SSR 1%</span><span>首抽必出未拥有SR且不会是SSR</span><span>第${escapeHtml(heroPityPulls)}抽至少SR</span><span>第${escapeHtml(ssrPityPulls)}抽必出SSR</span><span>十连、百连固定9折</span><span>免费单抽每天北京时间6点更新</span></div>
-    </section>
-    ${heroGachaResults.length ? `<section class="panel stack"><div class="section-head"><div><h2>本次结果</h2><div class="meta">抽卡结果已由服务端入账</div></div></div><div class="gacha-result-grid">${heroGachaResults.map(renderGachaResult).join("")}</div></section>` : `<section class="panel"><div class="empty">抽卡结果会显示在这里</div></section>`}
-    ${renderHeroPointExchange()}
+  const free = Boolean(heroHomeState.freePullAvailable), balance = Number(heroHomeState.balance || 0);
+  const prices = { single: gachaPullCost(heroHomeState, 1), ten: gachaPullCost(heroHomeState, 10), hundred: gachaPullCost(heroHomeState, 100) };
+  const locked = Boolean(heroActionInFlight), next = heroHomeState.nextFreePullAt || "";
+  const featured = (heroHomeState.ownedUnits || []).find((unit) => unit.type === "hero" && unit.cardImage) || (heroHomeState.units || []).find((unit) => unit.rarity === "ssr");
+  renderShell(`${renderHeroSectionNav("hero-gacha")}
+    <section class="home-toolbar growth-heading"><div><span class="eyebrow">SUMMON</span><h2>英雄召集</h2></div><div class="growth-wallet"><span>💎 ${balance}</span><span>${escapeHtml(heroHomeState.gachaPoints || 0)} 积分</span></div></section>
+    <div class="segmented growth-tabs" aria-label="抽卡与积分"><button type="button" class="${heroGachaTab === "draw" ? "active" : "secondary"}" data-action="gacha-tab" data-tab="draw">抽卡</button><button type="button" class="${heroGachaTab === "exchange" ? "active" : "secondary"}" data-action="gacha-tab" data-tab="exchange">积分自选 SSR</button></div>
+    ${heroGachaTab === "exchange" ? renderHeroPointExchange() : `<section class="panel gacha-draw-panel">
+      <div class="gacha-draw-overview">${featured ? `<button type="button" class="home-hero-card-button" data-action="open-hero-card-preview" data-unit-id="${escapeHtml(featured.id)}" aria-label="查看${escapeHtml(featured.name)}完整卡面">${heroCardArtwork(featured, "gacha-featured-art", "", "medium")}</button>` : ""}<div><h3>召集你的英雄</h3><p class="meta">每抽获得建材、英雄或小兵中的一种。</p><div class="gacha-pity-summary"><span>SR保底还剩 <b>${escapeHtml(heroHomeState.pityRemaining)}</b> 抽</span><span>SSR保底还剩 <b>${escapeHtml(heroHomeState.ssrPityRemaining)}</b> 抽</span></div>${heroHomeState.firstPullGuaranteed ? `<p class="tag good">首次抽取必得未拥有SR</p>` : ""}</div></div>
+      <div class="gacha-free-summary"><strong>${free ? "免费单抽可用" : "今日免费单抽已使用"}</strong><span class="meta">距北京时间06:00更新 <time data-hero-free-pull-countdown data-deadline-at="${escapeHtml(next)}">${escapeHtml(heroFreePullCountdownText(next))}</time></span></div>
+      <div class="gacha-primary-actions"><button type="button" data-action="pull-hero-gacha" data-pull-count="1" ${locked || balance < prices.single ? "disabled" : ""}>${free ? "免费单抽" : `单抽 · ${prices.single}💎`}</button><button type="button" class="accent" data-action="pull-hero-gacha" data-pull-count="10" ${locked || balance < prices.ten ? "disabled" : ""}>十连 · ${prices.ten}💎</button></div>
+      ${!free && balance < prices.single ? `<p class="meta">钻石不足，免费单抽在北京时间06:00恢复。</p>` : balance < prices.ten ? `<p class="meta">十连还差 ${prices.ten - balance} 钻石。</p>` : ""}
+      <details class="growth-disclosure" data-ui-details="hundred-pull"><summary>百连抽取</summary><p class="meta">一次抽取100次，固定9折，消耗 ${prices.hundred} 钻石。</p><button type="button" class="secondary" data-action="pull-hero-gacha" data-pull-count="100" ${locked || balance < prices.hundred ? "disabled" : ""}>百连 · ${prices.hundred}💎</button>${balance < prices.hundred ? `<p class="meta">还差 ${prices.hundred - balance} 钻石。</p>` : ""}</details>
+      <details class="growth-disclosure" data-ui-details="gacha-rules"><summary>概率、保底与免费规则</summary><div class="gacha-probability"><span>建材40%（50个）</span><span>小兵50%</span><span>SR 9%</span><span>SSR 1%</span><span>首抽必出未拥有SR且不会是SSR</span><span>第${escapeHtml(heroHomeState.rules?.pityPulls || 50)}抽至少SR</span><span>第${escapeHtml(heroHomeState.rules?.ssrPityPulls || 200)}抽必出SSR</span><span>十连、百连固定9折</span><span>免费单抽每天北京时间06:00更新，不累计</span></div></details>
+    </section>`}
+    ${renderGachaResults()}
   `);
 }
 
@@ -5594,7 +5657,9 @@ async function assignHeroHomeUnit(regionId, unitId, slot = "primary") {
     });
     applyHeroMutationState(data.state);
     setMessage(data.autoCollectedAmount ? `已更换角色，并自动领取 ${data.autoCollectedAmount} 钻石` : unitId ? "角色已派驻" : "角色已移除");
+    if (growthDialog?.type === "assign" && growthDialog.regionId === regionId) growthDialog = { type: "region", regionId };
   } catch (error) {
+    if (growthDialog?.type === "assign") growthDialog.error = error.message || "派驻失败";
     setMessage(error.message || "派驻失败", true);
   } finally {
     heroActionInFlight = "";
@@ -5613,7 +5678,9 @@ async function upgradeHeroHomeRegion(regionId) {
     });
     applyHeroMutationState(data.state);
     setMessage(`${heroHomeState?.regions?.find((region) => region.id === regionId)?.name || "区域"}已升至${data.level}级`);
+    if (growthDialog?.type === "region-upgrade" && growthDialog.regionId === regionId) growthDialog = { type: "region", regionId };
   } catch (error) {
+    if (growthDialog?.type === "region-upgrade") growthDialog.error = error.message || "区域升级失败";
     setMessage(error.message || "区域升级失败", true);
   } finally {
     heroActionInFlight = "";
@@ -5720,8 +5787,15 @@ async function selectHeroForBattle(heroId, hire = false) {
   }
 }
 
+function revealGachaResults() {
+  window.requestAnimationFrame(() => {
+    if (!session && homeView === "hero-gacha") document.getElementById("gacha-results")?.scrollIntoView({ block: "start", behavior: "smooth" });
+  });
+}
+
 async function pullHeroCards(pullCount) {
   if (heroActionInFlight) return;
+  let received = false;
   heroActionInFlight = `gacha:${pullCount}`;
   heroGachaResults = [];
   render();
@@ -5731,19 +5805,27 @@ async function pullHeroCards(pullCount) {
       body: JSON.stringify({ pullCount, requestId: requestId() })
     });
     heroGachaResults = data.results || [];
+    heroGachaResultKind = "draw";
+    received = true;
+    gachaResultFilter = "all";
+    gachaVisibleCount = 20;
+    if (growthDialog?.type === "gacha") growthDialog = null;
     applyHeroMutationState(data.state);
     setMessage(`${pullCount === 100 ? "百连" : pullCount === 10 ? "十连" : "单抽"}完成，获得 ${data.pointsAwarded} 积分`);
   } catch (error) {
     setMessage(error.message || "抽卡失败", true);
+    if (growthDialog?.type === "gacha") growthDialog.error = error.message || "抽卡失败";
   } finally {
     heroActionInFlight = "";
     render();
+    if (received) revealGachaResults();
   }
 }
 
 const pendingHeroPointExchanges = new Map();
 async function exchangeHeroPoints(unitId) {
   if (heroActionInFlight) return;
+  let received = false;
   if (!pendingHeroPointExchanges.has(unitId)) pendingHeroPointExchanges.set(unitId, requestId());
   heroActionInFlight = `points:${unitId}`;
   render();
@@ -5753,13 +5835,21 @@ async function exchangeHeroPoints(unitId) {
     });
     pendingHeroPointExchanges.delete(unitId);
     heroGachaResults = [{ index: 1, type: "unit", unit: data.unit, conversion: data.conversion }];
+    heroGachaResultKind = "exchange";
+    received = true;
+    gachaResultFilter = "all";
+    gachaVisibleCount = 20;
+    heroGachaTab = "draw";
+    if (growthDialog?.type === "points") growthDialog = null;
     applyHeroMutationState(data.state);
     setMessage(`已兑换 ${data.unit.name}，${data.conversion.label}`);
   } catch (error) {
     setMessage(error.message || "积分兑换失败，请重试", true);
+    if (growthDialog?.type === "points") growthDialog.error = error.message || "积分兑换失败";
   } finally {
     heroActionInFlight = "";
     render();
+    if (received) revealGachaResults();
   }
 }
 
@@ -7071,6 +7161,7 @@ function temporarilyDismissActionDialog(delay = 900) {
 }
 
 function renderActiveDialog() {
+  if (activeDialog === "hand-more" && state.stage === "finished") activeDialog = null;
   if (activeDialog === "jiangwen-transfer" && !state.boardHeroSkills?.shenJiangwen?.canActivate) activeDialog = null;
   if (activeDialog === "items" && (!state.gameItems?.canUse || isSpectating())) activeDialog = null;
   if (activeDialog === "battle-hero") {
@@ -7079,6 +7170,7 @@ function renderActiveDialog() {
     activeDialog = null;
     battleHeroPreviewPlayerId = "";
   }
+  if (activeDialog === "hand-more" && !isSpectating()) return renderHandMoreDialog();
   if (activeDialog === "bid" && viewerCanBid()) return renderBidFryDialog("bid");
   if (activeDialog === "fry" && viewerCanFry()) return renderBidFryDialog("fry");
   if (activeDialog === "room-action-confirm" && pendingRoomAction) return renderRoomActionConfirmDialog();
@@ -9585,6 +9677,23 @@ document.addEventListener("toggle", (event) => {
   else adminOpenModules.delete(moduleId);
 }, true);
 
+document.addEventListener("change", (event) => {
+  if (!event.target.matches('select[data-action="achievement-category"]')) return;
+  achievementCategory = event.target.value;
+  achievementVisibleCount = 24;
+  recentlyClaimedAchievements.clear();
+  window.scrollTo({ top: 0, behavior: "instant" });
+  render();
+});
+
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape") return;
+  if (heroCardPreviewUnitId) { heroCardPreviewUnitId = ""; render(); return; }
+  if (!growthDialog || heroActionInFlight) return;
+  growthDialog = null;
+  render();
+});
+
 document.addEventListener("click", (event) => {
   if (event.target.closest("select[data-room-setting]")) return;
   const action = event.target.closest("[data-action]")?.dataset.action;
@@ -9611,6 +9720,9 @@ document.addEventListener("click", (event) => {
     "clear-selection"
   ]).has(action)) return;
   if (isRapidMutatingAction(action)) return;
+  if (action.startsWith("show-")) { growthDialog = null; heroCardPreviewUnitId = ""; }
+  if (handleGrowthAction(action, event.target.closest("[data-action]"))) return;
+  if (action === "open-hand-more") { activeDialog = "hand-more"; render(); return; }
   if (action.startsWith("judgment-")) { submitJudgmentAction(event.target.closest("[data-action]"), action); return; }
   if (action === "leave") clearSession();
   if (action === "leave-spectating") leaveSpectating();
@@ -9654,6 +9766,9 @@ document.addEventListener("click", (event) => {
   if (action === "filter-achievements") {
     const filter = event.target.closest("[data-filter]")?.dataset.filter || "all";
     achievementFilter = new Set(["all", "unfinished", "claimable", "completed"]).has(filter) ? filter : "all";
+    recentlyClaimedAchievements.clear();
+    achievementVisibleCount = 24;
+    window.scrollTo({ top: 0, behavior: "instant" });
     render();
   }
   if (action === "show-hero-home") {

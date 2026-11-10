@@ -234,7 +234,7 @@
 .home-hero-card-button:focus-visible {
   background: transparent;
   box-shadow: none;
-  color: var(--ink);
+  color: var(--text);
   transform: translateY(-2px);
 }
 
@@ -423,7 +423,7 @@
 
 .hero-home-note strong {
   flex: 0 0 auto;
-  color: var(--ink);
+  color: var(--text);
 }
 
 .hero-catalog-head {
@@ -9508,4 +9508,168 @@ button.auto-play-toggle.active {
   .lobby-team-options .room-team-toggle { flex: 1; width: auto; }
   .lobby-team-options .room-setting-hint { flex-basis: 100%; }
   .lobby-player-tools button { flex: 0 0 auto; }
+}
+/* Growth pages share navigation; table geometry and card selection stay unchanged. */
+.primary-navigation { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; margin: 0 0 18px; }
+.primary-navigation button { min-height: 44px; }
+.primary-navigation button.active { background: var(--primary); color: #fff; }
+.growth-heading { margin-bottom: 12px; }
+.growth-wallet { display: flex; flex-wrap: wrap; gap: 7px 16px; font-weight: 700; }
+.growth-tabs { display: flex; gap: 6px; margin: 0 0 16px; }
+.growth-tabs button { flex: 1 1 0; min-height: 44px; min-width: 0; padding: 8px 12px; }
+.personal-entry-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
+button.personal-entry { color: var(--text); background: var(--panel); text-align: left; display: grid; grid-template-columns: 1fr auto; padding: 16px; gap: 4px 12px; }
+.personal-entry strong { font-size: 16px; }
+.personal-entry span { color: var(--muted); font-size: 13px; grid-column: 1; }
+.personal-entry b { grid-column: 2; grid-row: 1 / 3; align-self: center; }
+.growth-page .energy-panel { margin-bottom: 16px; }
+.growth-page .energy-panel strong { color: var(--text); }
+.home-collect-summary { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 14px; }
+.home-collect-summary > div { display: grid; gap: 3px; }
+.home-collect-summary strong { font-size: 28px; }
+.home-collect-summary button { min-height: 48px; }
+.compact-region-card { background: var(--panel); color: var(--text); padding: 14px; gap: 12px; border-radius: 12px; }
+.region-card-overview { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 12px; align-items: center; }
+.region-card-overview .home-hero-card-button { width: 76px; padding: 0; border: 0; background: none; box-shadow: none; }
+.region-card-overview .region-summary-art { display: block; width: 100%; height: auto; object-fit: contain; border-radius: 7px; }
+.region-summary-copy { min-width: 0; }
+.region-summary-copy .section-head { display: flex; flex-wrap: wrap; gap: 5px; margin: 0 0 5px; }
+.region-summary-copy h3 { font-size: 16px; }
+.region-summary-copy p { margin: 3px 0; }
+.region-summary-copy .hero-stars { font-size: 11px; display: block; }
+.region-summary-copy .home-production-track { background: #e3eae3; margin: 7px 0 4px; height: 5px; }
+.region-summary-copy .home-production-track i { background: #3c8662; }
+.region-summary-actions { display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: 6px; }
+.region-summary-actions strong { font-size: 14px; }
+.region-summary-actions button { min-height: 44px; padding: 7px 11px; }
+.growth-dialog-backdrop { z-index: 24; }
+.growth-dialog { width: min(680px, 100%); overscroll-behavior: contain; }
+.growth-dialog button { min-height: 44px; }
+.growth-dialog > .section-head { display: flex; align-items: center; }
+.region-management-summary { display: flex; flex-wrap: wrap; gap: 6px 18px; padding: 10px 0; }
+.region-slot-list { display: grid; gap: 12px; }
+.region-slot { display: grid; grid-template-columns: 52px minmax(0, 1fr) auto; gap: 10px; align-items: center; padding-block: 8px; border-bottom: 1px solid var(--line); }
+.region-slot p { margin: 3px 0; }
+.region-slot .hero-unit-badge { width: 48px; height: 56px; min-width: 0; }
+.region-slot .hero-stars { font-size: 11px; margin-right: 5px; }
+.region-slot .meta { display: block; }
+.region-upgrade-summary { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; }
+.region-upgrade-summary p { margin: 3px 0; }
+.home-candidate-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(205px, 1fr)); gap: 9px; max-height: 44vh; overflow: auto; padding: 3px; }
+button.home-candidate { display: flex; gap: 10px; align-items: center; text-align: left; min-width: 0; color: var(--text); }
+.home-candidate > span:last-child { display: grid; gap: 3px; }
+.home-candidate .hero-unit-badge { flex: 0 0 42px; width: 42px; height: 55px; }
+.home-candidate small { font-size: 12px; }
+.home-candidate.active { border: 2px solid #34775a; background: #edf6ee; }
+.growth-confirm-summary { display: grid; gap: 8px; }
+.growth-confirm-summary p { margin: 0; }
+.growth-confirm-summary > strong { font-size: 20px; }
+.growth-page details > summary, .growth-dialog details > summary { min-height: 44px; padding: 10px 0; cursor: pointer; font-weight: 700; }
+.growth-disclosure { border-top: 1px solid var(--line); margin-top: 12px; }
+.growth-disclosure > p { margin: 6px 0; }
+.achievement-filters { display: grid; gap: 12px; padding: 12px; margin-bottom: 12px; }
+.achievement-status-tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
+.achievement-status-tabs button { min-height: 44px; padding: 7px 5px; min-width: 0; }
+.achievement-status-tabs small { font-size: 12px; }
+.achievement-filter-tools { display: flex; justify-content: space-between; align-items: end; flex-wrap: wrap; gap: 10px; }
+.achievement-filter-tools label { display: flex; align-items: center; gap: 8px; }
+.achievement-filter-tools select { width: auto; max-width: 100%; min-height: 44px; }
+.achievement-filter-tools button { min-height: 44px; }
+.achievement-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.achievement-list .achievement-card { min-width: 0; padding: 14px; background: var(--panel); }
+.achievement-list .achievement-card-head { align-items: start; }
+.achievement-list .achievement-card-head > b { white-space: nowrap; font-size: 13px; }
+.achievement-list .achievement-card-head h3 { margin: 3px 0; }
+.achievement-list .achievement-card-head p { margin: 0; font-size: 13px; }
+.achievement-list .achievement-card-foot { flex-direction: row; align-items: center; }
+.achievement-list .achievement-card-foot button { width: auto; min-height: 44px; flex-shrink: 0; }
+.achievement-list .achievement-progress { margin-block: 10px; height: 5px; }
+.growth-load-more { min-height: 44px; margin-top: 14px; width: 100%; }
+.title-equipment-panel { margin-top: 12px; }
+.title-preview { display: grid; justify-items: start; gap: 6px; padding: 14px 0; }
+.title-choice-list button { min-height: 44px; }
+.title-equipment-panel > button { min-height: 44px; }
+.gacha-draw-panel { display: grid; gap: 12px; margin-bottom: 16px; }
+.gacha-draw-overview { display: grid; grid-template-columns: 104px minmax(0, 1fr); align-items: center; gap: 16px; }
+.gacha-draw-overview .home-hero-card-button { width: 104px; padding: 0; border: 0; background: none; }
+.gacha-featured-art { width: 100%; height: auto; display: block; border-radius: 8px; object-fit: contain; }
+.gacha-draw-overview h3 { margin: 0 0 6px; }
+.gacha-pity-summary { display: grid; gap: 8px; font-size: 13px; margin-top: 12px; }
+.gacha-free-summary { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 5px; }
+.gacha-primary-actions { display: grid; grid-template-columns: 1fr 1.3fr; gap: 10px; }
+.gacha-primary-actions button { min-height: 48px; }
+.gacha-draw-panel .growth-disclosure { margin: 0; }
+.gacha-result-summary { display: flex; flex-wrap: wrap; gap: 8px 20px; }
+.gacha-results-panel { scroll-margin-top: 12px; }
+.gacha-results-panel .gacha-result-grid { align-items: start; }
+.gacha-results-panel .gacha-result-card { min-width: 0; }
+.gacha-results-panel .gacha-result-card.materials { min-height: 160px; }
+.compact-catalog-grid { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); align-items: start; }
+.compact-catalog-card { grid-template-columns: 1fr; padding: 12px; gap: 10px; }
+.compact-catalog-card .hero-catalog-art { width: 100%; border: 0; padding: 0; height: auto; box-shadow: none; }
+.compact-catalog-card .hero-catalog-card-art { object-fit: contain; }
+.compact-catalog-card .hero-catalog-title strong { font-size: 16px; }
+.compact-catalog-card .hero-catalog-copy { gap: 5px; }
+.hero-catalog-details { min-width: 0; overflow-wrap: anywhere; }
+.hero-catalog-details > p { font-size: 13px; }
+.hero-catalog-details .hero-advancement { margin: 8px 0; padding: 10px; }
+.hero-catalog-details .hero-upgrade-action { grid-column: auto; margin-top: 10px; }
+.hero-catalog-details button { min-height: 44px; width: 100%; }
+/* Restrict table changes to its action controls. */
+.seat-hand .hand-controls.hand-action-bar { display: grid; gap: 7px; align-content: start; width: 100%; min-width: 0; }
+.hand-action-meta { display: flex; justify-content: space-between; align-items: center; gap: 8px; min-height: 24px; }
+.hand-action-meta .turn-waiting { min-height: 0; font-size: 12px; }
+.hand-primary-actions { display: grid; grid-template-columns: 1fr 1.6fr 1fr; gap: 8px; }
+.seat-hand .hand-action-bar .hand-primary-actions button { min-height: 48px; min-width: 0; padding: 8px 12px; font-size: 15px; }
+.seat-hand .hand-action-bar .hand-primary-actions button[data-action="play-selected"] { min-height: 48px; min-width: 0; }
+.throw-controls .hand-primary-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.hand-skill-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.seat-hand .hand-action-bar .hand-skill-actions button { min-height: 44px; padding: 7px 12px; }
+.seat-hand .hand-action-bar .action-reason { min-height: 18px; text-align: left; line-height: 1.5; overflow-wrap: anywhere; font-size: 12px; }
+.hand-more-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.hand-more-actions button { min-height: 48px; }
+@media (max-width: 980px) {
+  .compact-region-grid { grid-template-columns: 1fr; }
+  .growth-page .primary-navigation { position: fixed; inset: auto 0 0; z-index: 16; margin: 0; gap: 3px; padding: 8px 8px calc(8px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); background: var(--panel); }
+  .primary-navigation button { border-radius: 7px; padding: 8px 2px; }
+  .page.growth-page { padding-bottom: calc(92px + env(safe-area-inset-bottom)); }
+  .growth-page .brand p { display: none; }
+  .growth-page .brand h1 { font-size: 24px; }
+  .growth-page .topbar { gap: 8px; margin-bottom: 14px; }
+  .growth-page .topbar-actions { gap: 5px; }
+  .growth-page .topbar-actions > button[data-action="show-account"], .growth-page .topbar-actions > button[data-action="logout-account"] { display: none; }
+  .growth-tabs button { padding-inline: 7px; }
+  .achievement-list { grid-template-columns: 1fr; }
+}
+@media (max-width: 620px) {
+  .personal-entry-grid { grid-template-columns: 1fr; }
+  .growth-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .growth-heading h2 { font-size: 23px; }
+  .growth-wallet { gap: 5px 12px; font-size: 13px; }
+  .growth-heading .eyebrow { display: none; }
+  .compact-region-card { padding: 12px; }
+  .region-summary-actions strong { font-size: 13px; }
+  .growth-dialog-backdrop { padding: 10px; place-items: end center; }
+  .growth-dialog { max-height: calc(100dvh - 20px); padding: 16px; border-radius: 16px 16px 8px 8px; }
+  .growth-dialog .section-head h2 { font-size: 20px; }
+  .home-candidate-list { grid-template-columns: 1fr; }
+  .achievement-filter-tools { align-items: stretch; }
+  .achievement-filter-tools label, .achievement-filter-tools button { flex: 1 1 100%; }
+  .achievement-filter-tools select { flex: 1; min-width: 0; font-size: 16px; }
+  .achievement-status-tabs button { font-size: 13px; }
+  .achievement-status-tabs small { display: block; }
+  .achievement-list .achievement-card-head { gap: 8px; }
+  .achievement-list .achievement-card-head h3 { font-size: 16px; }
+  .gacha-draw-overview { gap: 12px; grid-template-columns: 88px minmax(0, 1fr); }
+  .gacha-draw-overview .home-hero-card-button { width: 88px; }
+  .gacha-pity-summary { gap: 5px; margin-top: 7px; }
+  .gacha-result-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .gacha-result-card { padding: 10px; }
+  .gacha-results-panel .gacha-card-art { max-width: 100%; height: auto; object-fit: contain; }
+  .compact-catalog-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .compact-catalog-card { padding: 9px; }
+  .compact-catalog-card .hero-catalog-title { gap: 4px; }
+  .compact-catalog-card .hero-catalog-title strong { font-size: 15px; }
+  .compact-catalog-card .hero-catalog-copy > .hero-stars { font-size: 11px; }
+  .compact-catalog-card .hero-catalog-details > summary { font-size: 13px; }
 }

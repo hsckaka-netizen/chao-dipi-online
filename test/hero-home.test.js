@@ -227,15 +227,17 @@ test("home UI renders full hero cards and a large skill preview", async () => {
     "utf8"
   );
   assert.match(appSource, /data-action="open-hero-card-preview"/);
-  assert.match(appSource, /点击查看大图与技能/);
+  assert.match(appSource, /aria-label="查看\$\{escapeHtml\(placed\.name\)\}完整卡面"/);
   assert.match(appSource, /hero-card-preview-skill/);
   assert.match(appSource, /rules\.srProduction/);
   assert.match(appSource, /rules\.ssrProduction/);
   assert.match(appSource, /rules\.minionProduction/);
   assert.match(appSource, /region\.productionMultiplier/);
   assert.match(appSource, /formatHeroProductionNumber\(region\.ratePerHour\)/);
-  assert.match(appSource, /formatHeroProductionNumber\(region\.extraRatePerHour\)/);
-  assert.match(appSource, /100级附加英雄栏位（50%效率产出）/);
+  assert.match(appSource, /formatHeroProductionNumber\(slot\.rate\)/);
+  const interactionSource = await readFile(fileURLToPath(new URL("../public/growth-interactions.js", import.meta.url)), "utf8");
+  assert.match(interactionSource, /附加英雄槽 · 50%效率/);
+  assert.match(interactionSource, /unlocked: region\.extraSlotUnlocked, level: 100/);
   assert.doesNotMatch(appSource, /100级附加英雄栏位（不产出）/);
   assert.doesNotMatch(appSource, /SR每小时24\/32\/40\/48\/56/);
   assert.doesNotMatch(appSource, /区域每级再增加1%/);
@@ -253,8 +255,9 @@ test("gacha and table UI expose the daily refresh, discount, stable hero art, an
     "utf8"
   );
   assert.match(appSource, /data-hero-free-pull-countdown/);
-  assert.match(appSource, /北京时间 06:00 更新/);
-  assert.match(appSource, /十连 · \$\{tenPullPrice\}💎 <small>9折<\/small>/);
+  assert.match(appSource, /北京时间\s*06:00\s*更新/);
+  assert.match(appSource, /十连 · \$\{prices\.ten\}💎/);
+  assert.match(appSource, /十连、百连固定9折/);
   assert.match(appSource, /data-action="open-battle-hero-preview"/);
   assert.match(appSource, /data-persistent-hero-image/);
   assert.match(appSource, /app\.replaceChildren\(nextShell\.content\)/);
@@ -812,7 +815,7 @@ test("server and table UI expose the redesigned SSR board skill timing", async (
   assert.match(gameHistorySource, /hero_skill_refund/);
   assert.match(gameHistorySource, /SET skill_cooldown = \$3/);
   assert.match(appSource, /每天北京时间06:00生成最多3个新任务；当天完成或领取后不补位/);
-  assert.match(appSource, /建材 40%（50个）/);
+  assert.match(appSource, /建材\s*40%（50个）/);
   assert.match(appSource, /function gameCardRank/);
 });
 
