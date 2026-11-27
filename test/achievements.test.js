@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { SSR_HERO_UNITS } from "../hero-home.js";
 
 import {
   ACHIEVEMENTS,
@@ -22,7 +23,7 @@ test("career streaks track best winning and losing runs independently", () => {
 });
 
 test("achievement catalogue has separate long-term PVP, PVE, and hero growth goals", () => {
-  assert.equal(ACHIEVEMENTS.length, 274);
+  assert.equal(ACHIEVEMENTS.length, 354);
   assert.deepEqual(ACHIEVEMENT_CATEGORIES.map((category) => category.id), [
     "pvp-career", "pvp-performance", "pvp-special", "pvp-collection",
     "pve-career", "pve-performance", "pve-special", "pve-collection", "hero-growth", "home-growth", "hero-mastery"
@@ -244,4 +245,99 @@ test('legacy nine-hero claims and titles survive expanded milestones with fixed 
   assert.equal(state.achievements.find((a) => a.id === 'hero-stars-20').target, 20);
   assert.equal(state.achievements.find((a) => a.id === 'hero-ssr-roster-14').target, 14);
   assert.ok(ACHIEVEMENTS.every((a) => a.id.length <= 80 && (!a.title || a.title.id.length <= 48)));
+});
+
+test('SSR pull milestones use cumulative drawn copies and preserve existing claims and titles', () => {
+  const goals = ACHIEVEMENTS.filter((a) => a.metric === 'heroPremiumPulls');
+  assert.deepEqual(goals.map((a) => a.target), [1, 5, 10, 20, 50, 100, 200, 500, 1000]);
+  for (const target of [10, 100, 200, 500, 1000]) {
+    const id = `hero-premium-pulls-${target}`;
+    const before = buildAchievementState({ heroPremiumPulls: target - 1, heroUniqueSsrs: 14, heroPointExchanges: 1000 });
+    assert.equal(before.achievements.find((a) => a.id === id).completed, false);
+    const atTarget = buildAchievementState({ heroPremiumPulls: target });
+    assert.equal(atTarget.achievements.find((a) => a.id === id).completed, true);
+  }
+  const state = buildAchievementState({ heroPremiumPulls: 100 }, [
+    { achievementId: 'hero-premium-pulls-50', claimedAt: '2026-11-01T00:00:00.000Z' }
+  ], 'hero-premium-master');
+  assert.equal(state.equippedTitle.name, '群星之主');
+  assert.equal(state.achievements.find((a) => a.id === 'hero-premium-pulls-50').rewardDiamonds, 2500);
+  assert.equal(state.achievements.find((a) => a.id === 'hero-premium-pulls-100').claimed, false);
+});
+
+test('every SSR has separate star milestones derived from current ownership with manual title claims', () => {
+  assert.equal(SSR_HERO_UNITS.length, 14);
+  for (const hero of SSR_HERO_UNITS) {
+    const goals = ACHIEVEMENTS.filter((a) => a.metric === `heroStars:${hero.id}`);
+    assert.deepEqual(goals.map((a) => a.target), [2, 3, 4, 5]);
+    for (let stars = 1; stars <= 5; stars += 1) {
+      const state = buildAchievementState(buildHeroAchievementMetrics([], [{ unit_id: hero.id, stars: String(stars) }]));
+      const starGoals = state.achievements.filter((a) => a.metric === `heroStars:${hero.id}`);
+      assert.equal(starGoals.filter((a) => a.completed).length, stars - 1);
+      assert.ok(starGoals.every((a) => !a.claimed));
+      assert.ok(state.achievements.filter((a) => a.metric.startsWith('heroStars:') && a.metric !== `heroStars:${hero.id}`).every((a) => !a.completed));
+      assert.equal(state.ownedTitles.length, 0);
+    }
+    const metrics = buildHeroAchievementMetrics([], [{ unit_id: hero.id, stars: 5 }]);
+    const titleId = `hero-five-star-${hero.id}`;
+    assert.equal(buildAchievementState(metrics, [], titleId).equippedTitleId, '');
+    const claimed = buildAchievementState(metrics, [{ achievementId: `hero-stars-${hero.id}-5` }], titleId);
+    assert.equal(claimed.equippedTitle.name, `${hero.name} · 五星`);
+  }
+});
+
+test('SSR cultivation excludes SR namesakes, minions, unknown units and historical hired heroes', () => {
+  const metrics = buildHeroAchievementMetrics([
+    { won: true, game_mode: 'pvp', battle_hero_snapshot: { heroId: 'shen-gelu', stars: 5, hired: true } }
+  ], [
+    { unit_id: 'gelu', stars: 5 }, { unit_id: 'brick-worker', stars: 5 },
+    { unit_id: 'unknown', stars: 5 }, { unit_id: 'shen-lafang', stars: 4 }
+  ]);
+  assert.equal(metrics['heroStars:shen-gelu'], undefined);
+  assert.equal(metrics['heroStars:gelu'], undefined);
+  assert.equal(metrics['heroStars:brick-worker'], undefined);
+  assert.equal(metrics['heroStars:unknown'], undefined);
+  assert.equal(metrics.heroFiveStarSsrs, 0);
+  const empty = buildAchievementState(buildHeroAchievementMetrics());
+  assert.equal(empty.claimableCount, 0);
+  const allMaxed = buildAchievementState(buildHeroAchievementMetrics([], SSR_HERO_UNITS.map((hero) => ({ unit_id: hero.id, stars: 5 }))));
+  assert.equal(allMaxed.achievements.filter((a) => a.metric === 'heroFiveStarSsrs' && a.completed).length, 5);
+});
+
+test('home level milestones require enough regions at the threshold and keep existing rewards', () => {
+  for (const [level, targets] of [[20, [1, 3]], [50, [1, 3]], [100, [1, 2, 3]], [150, [1, 3]], [200, [1, 2, 3]]]) {
+    assert.deepEqual(ACHIEVEMENTS.filter((a) => a.metric === `heroRegionsLevel${level}`).map((a) => a.target), targets);
+    for (const target of targets) {
+      const id = `home-level-${level}-${target}`;
+      const regions = Array.from({ length: 3 }, (_, index) => ({ level: index < target - 1 ? level : level - 1 }));
+      const before = buildAchievementState(buildHeroAchievementMetrics([], [], regions));
+      assert.equal(before.achievements.find((a) => a.id === id).completed, false);
+      regions[target - 1].level = String(level);
+      const after = buildAchievementState(buildHeroAchievementMetrics([], [], regions));
+      assert.equal(after.achievements.find((a) => a.id === id).completed, true);
+    }
+  }
+  const state = buildAchievementState({ heroRegionsLevel200: 3 }, [{ achievementId: 'home-level-200-3' }], 'home-master-builder');
+  assert.equal(state.equippedTitle.name, '家园大管家');
+  assert.equal(state.achievements.find((a) => a.id === 'home-level-200-3').rewardDiamonds, 5000);
+});
+
+test('new home goals use unlocked slots and claimed dispatch and daily bonuses', () => {
+  const metrics = buildHeroAchievementMetrics([], [], [
+    { level: 99, unit_id: 'main', extra_unit_id: 'locked', second_extra_unit_id: 'locked' },
+    { level: 100, unit_id: 'main', extra_unit_id: 'extra', second_extra_unit_id: 'locked' },
+    { level: 200, unit_id: 'main', extra_unit_id: 'extra', second_extra_unit_id: 'second' }
+  ], { tasks_collected: '1000', daily_bonus_claims: '200' });
+  const state = buildAchievementState(metrics);
+  const completed = (id) => state.achievements.find((a) => a.id === id).completed;
+  assert.equal(completed('home-filled-slots-3'), true);
+  assert.equal(completed('home-filled-slots-6'), true);
+  assert.equal(completed('home-filled-slots-9'), false);
+  assert.equal(completed('hero-tasks-collected-1000'), true);
+  assert.equal(completed('hero-tasks-collected-2000'), false);
+  assert.equal(completed('hero-daily-bonus-200'), true);
+  assert.equal(completed('hero-daily-bonus-365'), false);
+  const next = buildAchievementState(buildHeroAchievementMetrics([], [], [], { tasks_collected: '2000', daily_bonus_claims: '365' }));
+  assert.equal(next.achievements.find((a) => a.id === 'hero-tasks-collected-2000').completed, true);
+  assert.equal(next.achievements.find((a) => a.id === 'hero-daily-bonus-365').completed, true);
 });

@@ -1,8 +1,8 @@
-import { HERO_UNITS, HOME_UNIT_BY_ID } from "./hero-home.js";
+import { HERO_UNITS, SSR_HERO_UNITS, HOME_UNIT_BY_ID } from "./hero-home.js";
 import { WAR_EFFORT_CHAMPION } from "./server-war-effort.js";
 
 export const ACHIEVEMENT_RULES = Object.freeze({
-  version: "2026-11-02-v4"
+  version: "2026-11-27-v5"
 });
 
 export const ACHIEVEMENT_CATEGORIES = Object.freeze([
@@ -213,8 +213,13 @@ export const ACHIEVEMENTS = Object.freeze([
   ...achievementSeries("hero-growth", "hero-premium-pulls", "heroPremiumPulls", [
     [1, "金光初现", "累计抽到 1 张 SSR 英雄", 200],
     [5, "高阶阵容", "累计抽到 5 张 SSR 英雄", 500],
+    [10, "十耀初集", "累计抽到 10 张 SSR 英雄", 800],
     [20, "高阶收藏家", "累计抽到 20 张 SSR 英雄", 1200, ["hero-premium-collector", "高阶收藏家"]],
-    [50, "群星汇聚", "累计抽到 50 张 SSR 英雄", 2500, ["hero-premium-master", "群星之主"]]
+    [50, "群星汇聚", "累计抽到 50 张 SSR 英雄", 2500, ["hero-premium-master", "群星之主"]],
+    [100, "百耀成册", "累计抽到 100 张 SSR 英雄", 4000, ["hero-premium-hundred", "金辉收藏家"]],
+    [200, "星河满卷", "累计抽到 200 张 SSR 英雄", 6000],
+    [500, "星河典藏", "累计抽到 500 张 SSR 英雄", 10000, ["hero-premium-five-hundred", "星河典藏家"]],
+    [1000, "千耀召集", "累计抽到 1000 张 SSR 英雄", 16000, ["hero-premium-thousand", "千耀召集者"]]
   ]),
   ...achievementSeries("hero-growth", "hero-unique", "heroUniqueHeroes", [
     [3, "英雄小队", "拥有 3 名不同英雄", 200],
@@ -243,6 +248,13 @@ export const ACHIEVEMENTS = Object.freeze([
     [10, "十耀同辉", "拥有 10 名不同 SSR 英雄", 1500],
     [14, "十四星辉", "拥有 14 名不同 SSR 英雄", 4000, ["hero-ssr-fourteen", "十四星辉"]]
   ]),
+  ...achievementSeries("hero-growth", "hero-ssr-five-star", "heroFiveStarSsrs", [
+    [1, "首位满星 SSR", "拥有 1 名五星 SSR 英雄", 500],
+    [3, "满星三耀", "拥有 3 名五星 SSR 英雄", 1200],
+    [6, "六耀满星", "拥有 6 名五星 SSR 英雄", 2500],
+    [10, "十耀满星", "拥有 10 名五星 SSR 英雄", 4500],
+    [14, "十四耀圆满", "拥有 14 名五星 SSR 英雄", 8000, ["hero-ssr-star-master", "群星养成大师"]]
+  ]),
   ...achievementSeries("hero-growth", "hero-advancements", "heroAdvancementClaims", [
     [1, "跨越星阶", "完成并领取 1 名 SR 英雄进阶", 500],
     [4, "四杰登神", "完成并领取 4 名 SR 英雄进阶", 2000, ["hero-ascension-four", "进阶先驱"]]
@@ -252,19 +264,41 @@ export const ACHIEVEMENTS = Object.freeze([
     [5, "群星自选", "使用抽卡积分兑换 SSR 5 次", 1000],
     [10, "心愿典藏", "使用抽卡积分兑换 SSR 10 次", 2000, ["hero-wish-collector", "心愿典藏家"]]
   ]),
+  ...achievementSeries("home-growth", "home-level-20", "heroRegionsLevel20", [
+    [1, "家园初建", "1 个家园区域达到 20 级", 100],
+    [3, "三区起步", "3 个家园区域达到 20 级", 300]
+  ]),
+  ...achievementSeries("home-growth", "home-level-50", "heroRegionsLevel50", [
+    [1, "家园渐盛", "1 个家园区域达到 50 级", 250],
+    [3, "三区兴旺", "3 个家园区域达到 50 级", 800]
+  ]),
   ...achievementSeries("home-growth", "home-level-100", "heroRegionsLevel100", [
     [1, "百级家园", "1 个家园区域达到 100 级", 500],
+    [2, "双区百级", "2 个家园区域达到 100 级", 1000],
     [3, "三区繁荣", "3 个家园区域达到 100 级", 1500]
+  ]),
+  ...achievementSeries("home-growth", "home-level-150", "heroRegionsLevel150", [
+    [1, "家园鼎盛", "1 个家园区域达到 150 级", 1000],
+    [3, "三区鼎盛", "3 个家园区域达到 150 级", 3000]
   ]),
   ...achievementSeries("home-growth", "home-level-200", "heroRegionsLevel200", [
     [1, "极盛之地", "1 个家园区域达到 200 级", 1500],
+    [2, "双区极盛", "2 个家园区域达到 200 级", 3000],
     [3, "家园大成", "3 个家园区域达到 200 级", 5000, ["home-master-builder", "家园大管家"]]
   ]),
   ...achievementSeries("home-growth", "home-filled-slots", "heroFilledHomeSlots", [
+    [3, "三席开工", "家园同时派驻 3 个有效生产槽", 200],
+    [6, "六席协作", "家园同时派驻 6 个有效生产槽", 500],
     [9, "九席满堂", "家园同时派驻满全部 9 个有效生产槽", 1000]
   ]),
-  ...milestoneAchievementSeries({ category: "home-growth", idPrefix: "hero-tasks-collected", metric: "heroTasksCollected", name: "派遣专家", description: "累计领取英雄派遣任务奖励", unit: " 次", targets: [10, 100, 500], rewards: [200, 800, 2000] }),
-  ...milestoneAchievementSeries({ category: "home-growth", idPrefix: "hero-daily-bonus", metric: "heroDailyBonusClaims", name: "每日全勤", description: "累计领取每日任务全部完成额外奖励", unit: " 次", targets: [1, 30, 100], rewards: [100, 800, 2000] }),
+  ...milestoneAchievementSeries({ category: "home-growth", idPrefix: "hero-tasks-collected", metric: "heroTasksCollected", name: "派遣专家", description: "累计领取英雄派遣任务奖励", unit: " 次", targets: [10, 100, 500, 1000, 2000], rewards: [200, 800, 2000, 3500, 6000] }),
+  ...milestoneAchievementSeries({ category: "home-growth", idPrefix: "hero-daily-bonus", metric: "heroDailyBonusClaims", name: "每日全勤", description: "累计领取每日任务全部完成额外奖励", unit: " 次", targets: [1, 30, 100, 200, 365], rewards: [100, 800, 2000, 3500, 6000] }),
+  ...SSR_HERO_UNITS.flatMap((hero) => achievementSeries("hero-mastery", `hero-stars-${hero.id}`, `heroStars:${hero.id}`, [
+    [2, `${hero.name} · 二星初成`, `将自有 SSR 英雄「${hero.name}」培养至二星`, 200],
+    [3, `${hero.name} · 三星进阶`, `将自有 SSR 英雄「${hero.name}」培养至三星`, 400],
+    [4, `${hero.name} · 四星精通`, `将自有 SSR 英雄「${hero.name}」培养至四星`, 800],
+    [5, `${hero.name} · 五星圆满`, `将自有 SSR 英雄「${hero.name}」培养至五星`, 1500, [`hero-five-star-${hero.id}`, `${hero.name} · 五星`]]
+  ])),
   ...HERO_UNITS.flatMap((hero) => achievementSeries("hero-mastery", `hero-mastery-${hero.id}`, `heroWins:${hero.id}`, [
     [10, `${hero.name} · 初露锋芒`, `使用自有英雄「${hero.name}」累计赢得 10 局有效 PVP/PVE（不含雇佣）`, 200],
     [100, `${hero.name} · 百胜名将`, `使用自有英雄「${hero.name}」累计赢得 100 局有效 PVP/PVE（不含雇佣）`, 800, [`hero-master-${hero.id}`, `${hero.name} · 百胜`]]
@@ -400,11 +434,16 @@ export function buildModeAchievementMetrics(games = [], tags = [], mode = "pvp")
 
 export function buildHeroAchievementMetrics(games = [], units = [], regions = [], counts = {}) {
   const heroes = units.filter((unit) => HOME_UNIT_BY_ID.get(unit.unit_id)?.type === "hero");
+  const ssrs = heroes.filter((hero) => HOME_UNIT_BY_ID.get(hero.unit_id).rarity === "ssr");
   const metrics = {
     heroUniqueHeroes: heroes.length,
     heroFiveStarHeroes: heroes.filter((hero) => Number(hero.stars) >= 5).length,
-    heroUniqueSsrs: heroes.filter((hero) => HOME_UNIT_BY_ID.get(hero.unit_id).rarity === "ssr").length,
+    heroUniqueSsrs: ssrs.length,
+    heroFiveStarSsrs: ssrs.filter((hero) => Number(hero.stars) >= 5).length,
+    heroRegionsLevel20: regions.filter((region) => Number(region.level) >= 20).length,
+    heroRegionsLevel50: regions.filter((region) => Number(region.level) >= 50).length,
     heroRegionsLevel100: regions.filter((region) => Number(region.level) >= 100).length,
+    heroRegionsLevel150: regions.filter((region) => Number(region.level) >= 150).length,
     heroRegionsLevel200: regions.filter((region) => Number(region.level) >= 200).length,
     heroFilledHomeSlots: regions.reduce((total, region) => total + Number(Boolean(region.unit_id))
       + Number(Number(region.level) >= 100 && Boolean(region.extra_unit_id))
@@ -414,6 +453,9 @@ export function buildHeroAchievementMetrics(games = [], units = [], regions = []
     heroDailyBonusClaims: Number(counts.daily_bonus_claims) || 0,
     heroPointExchanges: Number(counts.point_exchanges) || 0
   };
+  for (const hero of ssrs) {
+    metrics[`heroStars:${hero.unit_id}`] = Number(hero.stars) || 0;
+  }
   for (const game of games) {
     if (!game.won || game.is_ai || !["pvp", "pve"].includes(game.game_mode)
       || (game.game_mode === "pve" && game.pve_energy_eligible === false)) continue;
